@@ -6,10 +6,10 @@ Veynu Event 在 Rust 中同步分发类型化事件。释放 Veynu 上下文时�
 
 ## 安装
 
-需要 Rust 1.95 或更高版本。`veynu-event` 0.1.0 发布后，可在你的 Cargo 二进制项目中运行以下命令。
+需要 Rust 1.95 或更高版本。`veynu-event` 0.2.0 发布后，可在你的 Cargo 二进制项目中运行以下命令。
 
 ```sh
-cargo add veynu@0.4.2 veynu-event@0.1.0
+cargo add veynu@0.5.0 veynu-event@0.2.0
 ```
 
 ## 用法

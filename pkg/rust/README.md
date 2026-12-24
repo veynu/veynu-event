@@ -6,10 +6,10 @@ Veynu Event dispatches typed events synchronously in Rust. Disposing a Veynu con
 
 ## Installation
 
-Requires Rust 1.95 or later. Once `veynu-event` 0.1.0 is published, run this command in your Cargo binary project.
+Requires Rust 1.95 or later. Once `veynu-event` 0.2.0 is published, run this command in your Cargo binary project.
 
 ```sh
-cargo add veynu@0.4.2 veynu-event@0.1.0
+cargo add veynu@0.5.0 veynu-event@0.2.0
 ```
 
 ## Usage
