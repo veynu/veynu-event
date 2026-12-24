@@ -1,0 +1,4 @@
+github.com/veynu/trexa/pkg/go v0.1.1 h1:F1TGUi38Y/Mkfckdub65ERz+4o+p/OAM9WokoTRSxO0=
+github.com/veynu/trexa/pkg/go v0.1.1/go.mod h1:FpNc09eOw8avIvDgLPjFoKCTxU5JqOYgVBuP8mfxnWc=
+github.com/veynu/veynu/pkg/go v0.2.0 h1:m/aymFa+GFIYqDHYVU7ORdsrdGlPHoWf8e4rpAqZrjw=
+github.com/veynu/veynu/pkg/go v0.2.0/go.mod h1:qFMW+e48uwerH9FIPg3jY0HZMd6ROjbtFBjchlyqov0=

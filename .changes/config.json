@@ -1,0 +1,76 @@
+{
+  "gitSiteUrl": "https://github.com/veynu/veynu-event",
+  "changeTags": {
+    "feat": "New Features",
+    "enhance": "Enhancements",
+    "bug": "Bug Fixes",
+    "perf": "Performance Improvements",
+    "changes": "What's Changed",
+    "sec": "Security fixes",
+    "deps": "Dependencies",
+    "breaking": "Breaking Changes"
+  },
+  "defaultChangeTag": "changes",
+  "pkgManagers": {
+    "rust": {
+      "releaseTag": "pkg/rust/v${ pkgFile.version }",
+      "version": true,
+      "postversion": {
+        "command": "cargo update --workspace -q",
+        "runFromRoot": true
+      },
+      "getPublishedVersion": {
+        "use": "fetch:check",
+        "options": {
+          "url": "https://crates.io/api/v1/crates/${ pkg.pkgFile.pkg.package.name }/${ pkg.pkgFile.version }"
+        }
+      },
+      "publish": [
+        {
+          "command": "echo '<details>\n<summary><em><h4>Cargo Publish</h4></em></summary>\n\n```'",
+          "dryRunCommand": true,
+          "pipe": true
+        },
+        {
+          "command": "cargo publish -p veynu-event",
+          "dryRunCommand": "cargo publish -p veynu-event --dry-run",
+          "pipe": true
+        },
+        {
+          "command": "echo '```\n\n</details>\n'",
+          "dryRunCommand": true,
+          "pipe": true
+        }
+      ],
+      "postpublish": {
+        "use": "fetch:check",
+        "options": {
+          "url": "https://crates.io/api/v1/crates/${ pkg.pkgFile.pkg.package.name }/${ pkg.pkgFile.version }"
+        },
+        "retries": [
+          5000,
+          5000,
+          5000
+        ]
+      }
+    },
+    "go": {
+      "releaseTag": "pkg/go/v${ pkgFile.version }",
+      "version": true,
+      "getPublishedVersion": "git tag --list pkg/go/v${ pkgFile.version } | cut -c9-",
+      "publish": "go test ./..."
+    }
+  },
+  "packages": {
+    "veynu-event": {
+      "path": "pkg/rust",
+      "packageFileName": "Cargo.toml",
+      "manager": "rust"
+    },
+    "veynu-event-go": {
+      "path": "pkg/go",
+      "packageFileName": "VERSION",
+      "manager": "go"
+    }
+  }
+}

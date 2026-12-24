@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.platform.label }})
+    runs-on: ${{ matrix.platform.runner }}
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.platform.target }}
+    strategy:
+      matrix:
+        platform:
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            label: windows-x86_64
+
+          - runner: macos-latest
+            target: x86_64-apple-darwin
+            label: macos-x86_64
+
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            label: linux-x86_64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Rust
+        uses: puniyu/setup-rust@e2873771cc1a9627dd5b14e5cd345fd39abf59c0 # main
+        with:
+          target: ${{ matrix.platform.target }}
+
+      - name: Test workspace
+        run: cargo test --workspace --locked --all-features --verbose
+
+  go:
+    name: Go test (${{ matrix.os }}, ${{ matrix.go }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        go: [stable]
+        include:
+          - os: ubuntu-latest
+            go: '1.27.x'
+    defaults:
+      run:
+        working-directory: pkg/go
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+
+      - name: Test
+        run: go test ./...
+
+      - name: Race detector
+        if: matrix.os == 'ubuntu-latest' && matrix.go == 'stable'
+        run: go test -race ./...
