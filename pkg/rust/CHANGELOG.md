@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0]
+
+### Breaking Changes
+
+- [`b39e2bc`](https://github.com/veynu/veynu-event/commit/b39e2bcf297a9163e0b434b2487cbc2d022131ed) Rename `Action::is_once` to `Action::once`. When upgrading from 0.3 to 0.4, rename custom overrides and calls. Use `Action::once(&builder)` to read the flag. The existing `builder.once()` still enables one-shot handling.
+
 ## [0.3.0]
 
 ### New Features
