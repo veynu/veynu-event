@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0]
+
+### New Features
+
+- [`e83895e`](https://github.com/veynu/veynu-event/commit/e83895e0703d40188805e7d2eefc71bb25bf007f) Add `.once()` in Rust and `.Once()` in Go to run the handler only for the first matching event per registration, even during concurrent or nested emissions.
+
 ## [0.1.0]
 
 ### New Features
