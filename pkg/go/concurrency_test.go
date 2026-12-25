@@ -92,3 +92,54 @@ func TestConcurrentBus(t *testing.T) {
 		t.Fatalf("old=%d added=%d", calls.Load(), added.Load())
 	}
 }
+
+func TestOnceNestedSnapshot(t *testing.T) {
+	b := must(New(veynu.New()))
+	var trace string
+	emit := func(n int) {
+		if err := b.Emit(n); err != nil {
+			panic(err)
+		}
+	}
+	must(b.On[int](func(n int) {
+		trace += "a"
+		if n == 0 {
+			emit(1)
+		}
+	}))
+	must(b.On[int](Action(func(n int) {
+		trace += "h"
+		if n == 1 {
+			emit(2)
+		}
+	}).Once().Filter(func(int) bool { trace += "f"; return true })))
+	must(b.On[int](func(int) { trace += "b" }))
+	concurrent(t, 1, func(int) error { return b.Emit(0) })
+	if trace != "aafhabbb" {
+		t.Fatal(trace)
+	}
+}
+
+func TestOnceConcurrent(t *testing.T) {
+	const count = 8
+	b := must(New(veynu.New()))
+	var entered, handled, normal atomic.Int32
+	ready := make(chan struct{})
+	d := must(b.On[int](Action(func(int) { handled.Add(1) }).Once().Filter(func(int) bool {
+		if entered.Add(1) == count {
+			close(ready)
+		}
+		select {
+		case <-ready:
+			return true
+		case <-time.After(3 * time.Second):
+			t.Error("predicate timeout")
+			return false
+		}
+	})))
+	must(b.On[int](func(int) { normal.Add(1) }))
+	concurrent(t, count, func(n int) error { return b.Emit(n) })
+	if entered.Load() != count || handled.Load() != 1 || normal.Load() != count || !d.IsDisposed() {
+		t.Fatalf("entered=%d handled=%d normal=%d disposed=%v", entered.Load(), handled.Load(), normal.Load(), d.IsDisposed())
+	}
+}

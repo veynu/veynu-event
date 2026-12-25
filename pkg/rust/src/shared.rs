@@ -1,11 +1,14 @@
 use std::{
     any::Any,
     collections::HashMap,
-    sync::{Arc, Weak},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use parking_lot::Mutex;
-use veynu::{Context, Error, Result, Service, SmolStr, WeakContext};
+use veynu::{Context, Disposable, Error, Result, Service, SmolStr, WeakContext};
 
 use crate::{Action, Event};
 
@@ -87,15 +90,33 @@ impl Shared {
         Ok(self)
     }
 
-    pub(super) fn insert<E: Event>(&self, action: impl Action<E>) -> (SmolStr, Arc<Listener>) {
+    pub(super) fn insert<E: Event>(
+        &self,
+        action: impl Action<E>,
+        disposable: Disposable,
+    ) -> (SmolStr, Arc<Listener>) {
         let priority = action.priority();
-        let listener: Arc<Listener> = Arc::new(move |event| {
-            if let Some(event) = event.downcast_ref::<E>()
-                && action.matches(event)
-            {
-                action.handle(event);
-            }
-        });
+        let listener: Arc<Listener> = if action.is_once() {
+            let claimed = AtomicBool::new(false);
+            Arc::new(move |event| {
+                if let Some(event) = event.downcast_ref::<E>()
+                    && !claimed.load(Ordering::Relaxed)
+                    && action.matches(event)
+                    && !claimed.swap(true, Ordering::Relaxed)
+                {
+                    let _ = disposable.dispose();
+                    action.handle(event);
+                }
+            })
+        } else {
+            Arc::new(move |event| {
+                if let Some(event) = event.downcast_ref::<E>()
+                    && action.matches(event)
+                {
+                    action.handle(event);
+                }
+            })
+        };
         let kind = E::name();
         let mut listeners = self.listeners.lock();
         let entries = listeners.entry(kind.clone()).or_default();

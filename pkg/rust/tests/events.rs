@@ -1,10 +1,10 @@
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 use parking_lot::Mutex;
-use veynu::{Context, Error, Service, SmolStr};
+use veynu::{Context, Disposable, Error, Service, SmolStr};
 use veynu_event::{Action, Event, EventBus, action};
 
 #[derive(Default)]
@@ -100,6 +100,116 @@ fn priorities_descend_and_ties_keep_registration_order() {
         *trace.0.lock(),
         ["custom", "high", "plain", "normal", "low"]
     );
+}
+
+#[test]
+fn once_waits_for_a_match_and_disposes_before_recursive_emit() {
+    let bus = EventBus::new(&Context::new()).unwrap();
+    bus.on(record).unwrap();
+    let handle = Arc::new(OnceLock::<Disposable>::new());
+    let current = handle.clone();
+    let nested = bus.clone();
+    let subscription = bus
+        .on(action(move |e: &Trace| {
+            assert!(current.get().unwrap().is_disposed());
+            e.push("once");
+            nested.emit(e).unwrap();
+        })
+        .once()
+        .filter(|e: &Trace| !e.0.lock().is_empty())
+        .priority(10))
+        .unwrap();
+    assert!(handle.set(subscription.clone()).is_ok());
+    let trace = Trace::default();
+    bus.emit(&trace).unwrap();
+    assert!(!subscription.is_disposed());
+    bus.emit(&trace).unwrap();
+    bus.emit(&trace).unwrap();
+    assert_eq!(
+        *trace.0.lock(),
+        ["plain", "once", "plain", "plain", "plain"]
+    );
+}
+
+#[test]
+fn once_nested_match_skips_the_outer_snapshot_filter() {
+    let ctx = Context::new();
+    let bus = EventBus::new(&ctx).unwrap();
+    bus.on(record).unwrap();
+    bus.on(action(|e: &Trace| e.push("once"))
+        .priority(10)
+        .filter(|e: &Trace| {
+            e.push("filter");
+            true
+        })
+        .once())
+        .unwrap();
+    let nested = bus.clone();
+    bus.on(action(move |e: &Trace| {
+        if e.0.lock().is_empty() {
+            e.push("outer");
+            nested.emit(e).unwrap();
+        }
+    })
+    .priority(20))
+        .unwrap();
+    let trace = Trace::default();
+    bus.emit(&trace).unwrap();
+    assert_eq!(
+        *trace.0.lock(),
+        ["outer", "filter", "once", "plain", "plain"]
+    );
+    ctx.dispose().unwrap();
+}
+
+#[test]
+fn once_registrations_are_independent_and_can_be_disposed_before_matching() {
+    let root = Context::new();
+    let child = root.child().unwrap();
+    let bus = EventBus::new(&root).unwrap();
+    let first = bus.on(action(record).once()).unwrap();
+    let second = bus.on(action(record).once()).unwrap();
+    let manual = bus.on(action(record).once()).unwrap();
+    let scoped = EventBus::new(&child)
+        .unwrap()
+        .on(action(record).once())
+        .unwrap();
+    manual.dispose().unwrap();
+    child.dispose().unwrap();
+    assert!(scoped.is_disposed());
+    assert!(!first.is_disposed());
+    assert!(!second.is_disposed());
+    let trace = Trace::default();
+    bus.emit(&trace).unwrap();
+    assert!(first.is_disposed());
+    assert!(second.is_disposed());
+    bus.emit(&trace).unwrap();
+    assert_eq!(*trace.0.lock(), ["plain", "plain"]);
+}
+
+#[test]
+fn once_survives_filter_panic_but_is_consumed_by_handler_panic() {
+    let bus = EventBus::new(&Context::new()).unwrap();
+    let subscription = bus
+        .on(action(|_: &Trace| panic!("handler"))
+            .filter(|e: &Trace| {
+                if e.0.lock().is_empty() {
+                    e.push("filter");
+                    panic!("filter");
+                }
+                true
+            })
+            .once())
+        .unwrap();
+    bus.on(record).unwrap();
+    let trace = Trace::default();
+    for expected in ["filter", "handler"] {
+        let error = catch_unwind(AssertUnwindSafe(|| bus.emit(&trace))).unwrap_err();
+        assert_eq!(error.downcast_ref::<&str>(), Some(&expected));
+        assert_eq!(subscription.is_disposed(), expected == "handler");
+    }
+    bus.emit(&trace).unwrap();
+    assert_eq!(*trace.0.lock(), ["filter", "plain"]);
 }
 
 #[test]

@@ -18,6 +18,11 @@ pub trait Action<E: Event>: Send + Sync + 'static {
     fn priority(&self) -> i32 {
         0
     }
+
+    /// Returns whether each registration handles at most one matching event. Defaults to `false`.
+    fn is_once(&self) -> bool {
+        false
+    }
 }
 
 impl<E: Event, H: Fn(&E) + Send + Sync + 'static> Action<E> for H {
@@ -31,6 +36,7 @@ pub struct ActionBuilder<H, F> {
     handler: H,
     filter: F,
     priority: i32,
+    once: bool,
 }
 
 /// Wraps a handler in an action that accepts every event of type `E` at priority zero.
@@ -39,6 +45,7 @@ pub fn action<E: Event, H: Fn(&E)>(handler: H) -> ActionBuilder<H, impl Fn(&E) -
         handler,
         filter: |_: &E| true,
         priority: 0,
+        once: false,
     }
 }
 
@@ -57,7 +64,15 @@ impl<H, F> ActionBuilder<H, F> {
             handler: self.handler,
             filter: move |event: &E| (self.filter)(event) && predicate(event),
             priority: self.priority,
+            once: self.once,
         }
+    }
+
+    /// Cancels each registration before its first matching handler call.
+    /// A rejected or panicking filter leaves the registration available.
+    pub fn once(mut self) -> Self {
+        self.once = true;
+        self
     }
 
     /// Sets the [`Action::priority`], replacing any previous value.
@@ -83,5 +98,9 @@ where
 
     fn priority(&self) -> i32 {
         self.priority
+    }
+
+    fn is_once(&self) -> bool {
+        self.once
     }
 }

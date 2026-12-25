@@ -151,3 +151,91 @@ func TestPanicPropagation(t *testing.T) {
 		}
 	}
 }
+
+func TestOnceOrder(t *testing.T) {
+	b := must(New(veynu.New()))
+	var trace string
+	var high veynu.Disposable
+	match := func(n int) bool { return n > 0 }
+	must(b.On[int](Action(func(int) { trace += "n" })))
+	low := must(b.On[int](Action(func(int) { trace += "l" }).Filter(match).Priority(-1).Once()))
+	high = must(b.On[int](Action(func(int) {
+		if !high.IsDisposed() {
+			t.Fatal("still registered in handler")
+		}
+		trace += "h"
+	}).Once().Filter(match).Priority(1)))
+	check(t, b.Emit(0), nil)
+	if high.IsDisposed() || low.IsDisposed() {
+		t.Fatal("disposed on rejection")
+	}
+	check(t, b.Emit(1), nil)
+	check(t, b.Emit(2), nil)
+	if trace != "nhnln" || !low.IsDisposed() {
+		t.Fatal(trace)
+	}
+}
+
+func TestOnceReuse(t *testing.T) {
+	b := must(New(veynu.New()))
+	r := Action(increment).Once()
+	first := must(b.On[*int](r))
+	second := must(b.On[*int](r))
+	n := 0
+	check(t, b.Emit(&n), nil)
+	check(t, b.Emit(&n), nil)
+	if n != 2 || !first.IsDisposed() || !second.IsDisposed() {
+		t.Fatal(n)
+	}
+}
+
+func TestOnceCancel(t *testing.T) {
+	root := veynu.New()
+	child := must(root.Child())
+	b := must(New(root))
+	r := Action(increment).Once().Filter(func(n *int) bool { return *n > 0 })
+	manual := must(b.On[*int](r))
+	bound := must(must(New(child)).On[*int](r))
+	live := must(b.On[*int](r))
+	n := 0
+	check(t, b.Emit(&n), nil)
+	check(t, manual.Dispose(), nil)
+	check(t, child.Dispose(), nil)
+	if !manual.IsDisposed() || !bound.IsDisposed() || live.IsDisposed() {
+		t.Fatal("unexpected cancellation state")
+	}
+	n = 1
+	check(t, b.Emit(&n), nil)
+	if n != 2 || !live.IsDisposed() {
+		t.Fatal(n)
+	}
+}
+
+func TestOncePanic(t *testing.T) {
+	b := must(New(veynu.New()))
+	var trace string
+	d := must(b.On[int](Action(func(int) { trace += "h"; panic("handler") }).Once().Filter(func(n int) bool {
+		trace += "f"
+		if n == 0 {
+			panic("filter")
+		}
+		return true
+	})))
+	for n, want := range []string{"filter", "handler"} {
+		func() {
+			defer func() {
+				if got := recover(); got != want {
+					t.Fatalf("panic = %v, want %s", got, want)
+				}
+			}()
+			_ = b.Emit(n)
+		}()
+		if d.IsDisposed() != (n == 1) {
+			t.Fatalf("disposed = %v after %s panic", d.IsDisposed(), want)
+		}
+	}
+	check(t, b.Emit(2), nil)
+	if trace != "ffh" {
+		t.Fatal(trace)
+	}
+}

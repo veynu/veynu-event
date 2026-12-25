@@ -81,7 +81,8 @@ impl EventBus {
 
     /// Registers an action until [`Disposable::dispose`] or [`Context::dispose`]
     /// removes it. Dropping the returned handle leaves the registration active.
-    /// Each call creates an independent registration.
+    /// Each call creates an independent registration. A [`once`](ActionBuilder::once)
+    /// action cancels its registration before calling the handler, even if it panics.
     ///
     /// If context disposal starts during setup, the returned handle may
     /// already be disposed. See [`Context::effect_with`].
@@ -89,10 +90,11 @@ impl EventBus {
     /// Returns [`Error::ContextInactive`] if the context rejects registration.
     pub fn on<E: Event>(&self, action: impl Action<E>) -> Result<Disposable> {
         let shared = self.shared.clone();
-        self.ctx.effect_with(move |_| {
-            let guard = scopeguard::guard(shared.insert(action), move |(kind, listener)| {
-                shared.remove(&kind, &listener)
-            });
+        self.ctx.effect_with(move |disposable| {
+            let guard = scopeguard::guard(
+                shared.insert(action, disposable),
+                move |(kind, listener)| shared.remove(&kind, &listener),
+            );
             move || drop(guard)
         })
     }
@@ -102,7 +104,10 @@ impl EventBus {
     /// Each emission takes a snapshot, then releases the registry lock before
     /// running callbacks. Registration and cancellation affect later snapshots,
     /// including nested emissions. Concurrent emissions may call the same action
-    /// simultaneously. A filter or handler panic propagates and stops this emission.
+    /// simultaneously. For [`once`](ActionBuilder::once) actions, concurrent filters
+    /// may overlap, but only one matching emission can claim each registration.
+    /// Even older snapshots skip a claimed registration.
+    /// A filter or handler panic propagates and stops this emission.
     ///
     /// Returns [`Error::ContextInactive`] if the context is inactive at entry.
     pub fn emit<E: Event>(&self, event: &E) -> Result<()> {

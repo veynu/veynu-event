@@ -71,8 +71,8 @@ func (b Bus) On[E any, H handler[E]](h H) (veynu.Disposable, error) {
 		return veynu.Disposable{}, errors.New("event: nil handler")
 	}
 	s := b.shared
-	return b.ctx.EffectWith(func(veynu.Disposable) func() {
-		listener := r.callback()
+	return b.ctx.EffectWith(func(d veynu.Disposable) func() {
+		listener := r.callback(d)
 		s.insert(&listener, r.priority)
 		return func() { s.remove(&listener) }
 	})
@@ -83,8 +83,10 @@ func (b Bus) On[E any, H handler[E]](h H) (veynu.Disposable, error) {
 // A nil value of E is delivered like any other value.
 //
 // Emit takes a snapshot and calls its listeners one at a time. Adding or
-// removing listeners leaves that snapshot unchanged. A nested call to Emit
-// takes a fresh snapshot. A panic in a filter or handler propagates and
+// removing listeners leaves that snapshot unchanged. Once a [Responder.Once]
+// listener is claimed, subsequent visits in any snapshot skip its filters
+// and handler. A nested call to Emit takes a fresh snapshot.
+// A panic in a filter or handler propagates and
 // stops the remaining calls.
 //
 // Emit returns veynu.ErrContextInactive if the context is inactive at

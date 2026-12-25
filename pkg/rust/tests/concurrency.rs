@@ -9,7 +9,7 @@ use std::{
 };
 
 use veynu::{Context, SmolStr};
-use veynu_event::{Event, EventBus};
+use veynu_event::{Event, EventBus, action};
 
 #[derive(Default)]
 struct Count(AtomicUsize);
@@ -59,6 +59,43 @@ fn simultaneous_initialization_registration_emission_and_disposal() {
     simultaneous(|i| subscriptions[i].dispose().unwrap());
     buses[0].emit(&count).unwrap();
     assert_eq!(count.0.load(Relaxed), WORKERS * WORKERS);
+}
+
+#[test]
+fn once_overlapping_predicates_claim_only_one_handler() {
+    let bus = EventBus::new(&Context::new()).unwrap();
+    let (entered, ready) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = parking_lot::Mutex::new(wait);
+    let timeout = Duration::from_secs(5);
+    let calls = Arc::new(Count::default());
+    let once = calls.clone();
+    let subscription = bus
+        .on(action(move |_: &Count| increment(&once))
+            .filter(move |_: &Count| {
+                entered.send(()).unwrap();
+                wait.lock().recv_timeout(timeout).unwrap();
+                true
+            })
+            .once())
+        .unwrap();
+    bus.on(increment).unwrap();
+    let count = Count::default();
+    thread::scope(|scope| {
+        for _ in 0..WORKERS {
+            scope.spawn(|| bus.emit(&count).unwrap());
+        }
+        for _ in 0..WORKERS {
+            ready.recv_timeout(timeout).unwrap();
+        }
+        for _ in 0..WORKERS {
+            release.send(()).unwrap();
+        }
+    });
+    assert!(subscription.is_disposed());
+    bus.emit(&count).unwrap();
+    assert_eq!(calls.0.load(Relaxed), 1);
+    assert_eq!(count.0.load(Relaxed), WORKERS + 1);
 }
 
 #[test]

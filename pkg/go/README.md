@@ -85,7 +85,7 @@ Reading: -3
 
 Specify the event type in `bus.On[E]`. It must exactly match the type inferred or specified in `bus.Emit[E]`, including any generic type arguments. For example, `bus.Emit[any](42)` reaches only listeners for `any`. With no matching listeners, `Emit` returns `nil`.
 
-Pass a `func(E)` directly or chain `Filter` and `Priority` on `event.Action`. Each method returns a copy. Filters run in order until one returns `false`, skipping the remaining filters and the handler. Higher priorities run first. The default is zero, and ties follow registration order.
+Pass a `func(E)` directly or chain `Filter`, `Priority`, and `Once` on `event.Action`. Each method returns a copy. Filters run in order until one returns `false`, skipping the remaining filters and the handler. Higher priorities run first. The default is zero, and ties follow registration order. With `event.Action(handler).Filter(isAdmin).Once()`, only the first matching event per registration triggers the handler. Events that fail a filter leave the subscription active. The listener automatically unsubscribes before the handler runs, so concurrent or nested emissions can invoke it at most once. A panic in the handler leaves it unsubscribed.
 
 Each `Emit` calls listeners one at a time from a snapshot. Changes affect subsequent calls, including nested calls. A panic in a filter or handler propagates and stops dispatch. Concurrent calls to `Emit` can run the same callback simultaneously, so synchronize access to shared state.
 
