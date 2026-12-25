@@ -96,7 +96,7 @@ impl Shared {
         disposable: Disposable,
     ) -> (SmolStr, Arc<Listener>) {
         let priority = action.priority();
-        let listener: Arc<Listener> = if action.is_once() {
+        let listener: Arc<Listener> = if action.once() {
             let claimed = AtomicBool::new(false);
             Arc::new(move |event| {
                 if let Some(event) = event.downcast_ref::<E>()

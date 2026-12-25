@@ -20,7 +20,7 @@ pub trait Action<E: Event>: Send + Sync + 'static {
     }
 
     /// Returns whether each registration handles at most one matching event. Defaults to `false`.
-    fn is_once(&self) -> bool {
+    fn once(&self) -> bool {
         false
     }
 }
@@ -68,7 +68,7 @@ impl<H, F> ActionBuilder<H, F> {
         }
     }
 
-    /// Cancels each registration before its first matching handler call.
+    /// Sets [`Action::once`] to `true`, cancelling each registration before its first matching handler call.
     /// A rejected or panicking filter leaves the registration available.
     pub fn once(mut self) -> Self {
         self.once = true;
@@ -100,7 +100,7 @@ where
         self.priority
     }
 
-    fn is_once(&self) -> bool {
+    fn once(&self) -> bool {
         self.once
     }
 }
