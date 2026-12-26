@@ -64,7 +64,11 @@ Reading: -3
 
 Implement `Event` for each event type and return a stable name from `name()`. Different concrete types dispatch separately even when they share a name.
 
-Pass a closure that implements `Fn(&E) + Send + Sync + 'static` to `on`. Use `action` to add filters or set a priority. Filters run in the order you add them. The first `false` skips the remaining filters and the handler for that listener. Dispatch continues with the next listener. With `action(handler).filter(is_admin).once()`, only the first matching event per registration triggers the handler. Events that fail a filter leave the subscription active. The listener automatically unsubscribes before the handler runs, so concurrent or nested emissions can invoke it at most once. A panic in the handler leaves it unsubscribed.
+Pass a closure that implements `Fn(&E) -> R + Send + Sync + 'static` to `on`, where `R` is `()` or `Flow`. Returning `()` or `Flow::Continue` continues dispatch. With `use veynu_event::Flow;`, you can register `bus.on(|_: &Reading| Flow::Stop)?;` directly.
+
+Returning `Flow::Stop` skips all remaining filters and handlers in this `emit` call, which returns `Ok(())`. Nested and future calls are unaffected. A skipped `once` listener stays subscribed. A `once` listener that returns `Flow::Stop` has already unsubscribed.
+
+Use `action` to add filters or set a priority. Filters run in the order you add them. The first `false` skips the remaining filters and the handler for that listener. Dispatch continues with the next listener. With `action(handler).filter(is_admin).once()`, only the first matching event per registration triggers the handler. Events that fail a filter leave the subscription active. The listener automatically unsubscribes before the handler runs, so concurrent or nested emissions can invoke it at most once. A panic in the handler leaves it unsubscribed.
 
 Higher priorities run first. The default is 0, and ties follow registration order. For a reusable listener, implement `Action<E>` with `handle` and optionally override `matches` and `priority`.
 

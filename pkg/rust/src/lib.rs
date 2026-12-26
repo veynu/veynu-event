@@ -33,7 +33,7 @@ mod shared;
 
 use shared::Shared;
 
-pub use action::{Action, ActionBuilder, action};
+pub use action::{Action, ActionBuilder, Flow, action};
 
 /// A concrete event type. Types with the same name still receive separate dispatches.
 pub trait Event: Any + Send + Sync {
@@ -107,6 +107,8 @@ impl EventBus {
     /// simultaneously. For [`once`](ActionBuilder::once) actions, concurrent filters
     /// may overlap, but only one matching emission can claim each registration.
     /// Even older snapshots skip a claimed registration.
+    /// Returning [`Flow::Stop`] skips remaining filters and handlers in this
+    /// emission and leaves the result as `Ok(())`.
     /// A filter or handler panic propagates and stops this emission.
     ///
     /// Returns [`Error::ContextInactive`] if the context is inactive at entry.
@@ -115,7 +117,9 @@ impl EventBus {
             return Err(Error::ContextInactive);
         }
         for listener in self.shared.get::<E>() {
-            listener(event);
+            if listener(event) == Flow::Stop {
+                break;
+            }
         }
         Ok(())
     }

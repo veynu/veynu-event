@@ -9,7 +9,7 @@ use std::{
 };
 
 use veynu::{Context, SmolStr};
-use veynu_event::{Event, EventBus, action};
+use veynu_event::{Event, EventBus, Flow, action};
 
 #[derive(Default)]
 struct Count(AtomicUsize);
@@ -128,4 +128,39 @@ fn blocked_callback_allows_concurrent_registration_disposal_and_emit() {
     release.send(()).unwrap();
     handle.join().unwrap();
     assert_eq!(count.0.load(Relaxed), 11);
+}
+
+#[test]
+fn flow_stop_is_local_to_one_overlapping_emission() {
+    let bus = EventBus::new(&Context::new()).unwrap();
+    let (entered, ready) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = parking_lot::Mutex::new(wait);
+    let timeout = Duration::from_secs(5);
+    bus.on(move |e: &Count| {
+        if e.0.load(Relaxed) == 0 {
+            return Flow::Stop;
+        }
+        entered.send(()).unwrap();
+        wait.lock().recv_timeout(timeout).unwrap();
+        Flow::Continue
+    })
+    .unwrap();
+    bus.on(increment).unwrap();
+    let stopped = Count::default();
+    let continuing = Count(AtomicUsize::new(1));
+    thread::scope(|scope| {
+        for _ in 0..WORKERS {
+            scope.spawn(|| bus.emit(&continuing).unwrap());
+        }
+        for _ in 0..WORKERS {
+            ready.recv_timeout(timeout).unwrap();
+        }
+        bus.emit(&stopped).unwrap();
+        for _ in 0..WORKERS {
+            release.send(()).unwrap();
+        }
+    });
+    assert_eq!(stopped.0.load(Relaxed), 0);
+    assert_eq!(continuing.0.load(Relaxed), WORKERS + 1);
 }

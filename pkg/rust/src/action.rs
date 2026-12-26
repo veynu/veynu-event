@@ -1,9 +1,25 @@
 use crate::Event;
 
+/// Controls whether dispatch continues for the current emission.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Flow {
+    /// Continue to the next listener.
+    #[default]
+    Continue,
+    /// Skip all remaining filters and handlers in this emission.
+    Stop,
+}
+
+impl From<()> for Flow {
+    fn from(_: ()) -> Self {
+        Self::Continue
+    }
+}
+
 /// A thread-safe listener for events of type `E`.
 ///
-/// Closures implementing `Fn(&E) + Send + Sync + 'static` implement this
-/// trait with the default matching and priority.
+/// Closures implementing `Fn(&E) -> R + Send + Sync + 'static` with `R: Into<Flow>`
+/// use the default matching and priority. Returning `()` continues dispatch.
 pub trait Action<E: Event>: Send + Sync + 'static {
     /// Returns whether to handle this event. Defaults to `true`.
     fn matches(&self, _: &E) -> bool {
@@ -12,6 +28,13 @@ pub trait Action<E: Event>: Send + Sync + 'static {
 
     /// Handles an event accepted by [`Self::matches`].
     fn handle(&self, event: &E);
+
+    /// Handles a matching event and controls dispatch. By default, calls
+    /// [`Self::handle`] and returns [`Flow::Continue`].
+    fn dispatch(&self, event: &E) -> Flow {
+        self.handle(event);
+        Flow::Continue
+    }
 
     /// Returns the priority read at registration. Defaults to zero.
     /// Higher priorities run first, with ties in registration order.
@@ -25,9 +48,18 @@ pub trait Action<E: Event>: Send + Sync + 'static {
     }
 }
 
-impl<E: Event, H: Fn(&E) + Send + Sync + 'static> Action<E> for H {
+impl<E, H, R> Action<E> for H
+where
+    E: Event,
+    H: Fn(&E) -> R + Send + Sync + 'static,
+    R: Into<Flow>,
+{
     fn handle(&self, event: &E) {
         self(event);
+    }
+
+    fn dispatch(&self, event: &E) -> Flow {
+        self(event).into()
     }
 }
 
@@ -40,7 +72,9 @@ pub struct ActionBuilder<H, F> {
 }
 
 /// Wraps a handler in an action that accepts every event of type `E` at priority zero.
-pub fn action<E: Event, H: Fn(&E)>(handler: H) -> ActionBuilder<H, impl Fn(&E) -> bool> {
+pub fn action<E: Event, H: Fn(&E) -> R, R: Into<Flow>>(
+    handler: H,
+) -> ActionBuilder<H, impl Fn(&E) -> bool> {
     ActionBuilder {
         handler,
         filter: |_: &E| true,
@@ -57,7 +91,6 @@ impl<H, F> ActionBuilder<H, F> {
         predicate: impl Fn(&E) -> bool,
     ) -> ActionBuilder<H, impl Fn(&E) -> bool>
     where
-        H: Fn(&E),
         F: Fn(&E) -> bool,
     {
         ActionBuilder {
@@ -82,10 +115,11 @@ impl<H, F> ActionBuilder<H, F> {
     }
 }
 
-impl<E, H, F> Action<E> for ActionBuilder<H, F>
+impl<E, H, F, R> Action<E> for ActionBuilder<H, F>
 where
     E: Event,
-    H: Fn(&E) + Send + Sync + 'static,
+    H: Fn(&E) -> R + Send + Sync + 'static,
+    R: Into<Flow>,
     F: Fn(&E) -> bool + Send + Sync + 'static,
 {
     fn matches(&self, event: &E) -> bool {
@@ -94,6 +128,10 @@ where
 
     fn handle(&self, event: &E) {
         (self.handler)(event);
+    }
+
+    fn dispatch(&self, event: &E) -> Flow {
+        (self.handler)(event).into()
     }
 
     fn priority(&self) -> i32 {

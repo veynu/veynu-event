@@ -5,7 +5,7 @@ use std::{
 
 use parking_lot::Mutex;
 use veynu::{Context, Disposable, Error, Service, SmolStr};
-use veynu_event::{Action, Event, EventBus, action};
+use veynu_event::{Action, Event, EventBus, Flow, action};
 
 #[derive(Default)]
 struct Trace(Mutex<Vec<&'static str>>);
@@ -191,7 +191,7 @@ fn once_registrations_are_independent_and_can_be_disposed_before_matching() {
 fn once_survives_filter_panic_but_is_consumed_by_handler_panic() {
     let bus = EventBus::new(&Context::new()).unwrap();
     let subscription = bus
-        .on(action(|_: &Trace| panic!("handler"))
+        .on(action(|_: &Trace| -> () { panic!("handler") })
             .filter(|e: &Trace| {
                 if e.0.lock().is_empty() {
                     e.push("filter");
@@ -255,7 +255,7 @@ fn nested_emit_sees_changes_while_outer_emit_keeps_snapshot() {
 #[test]
 fn panic_aborts_dispatch_and_bus_remains_usable() {
     let bus = EventBus::new(&Context::new()).unwrap();
-    let bad = bus.on(|_: &Trace| panic!("listener")).unwrap();
+    let bad = bus.on(|_: &Trace| -> () { panic!("listener") }).unwrap();
     bus.on(record).unwrap();
     let trace = Trace::default();
     let error = catch_unwind(AssertUnwindSafe(|| bus.emit(&trace))).unwrap_err();
@@ -432,4 +432,116 @@ fn transient_parent_bus_keeps_child_registry_for_fork() {
 #[test]
 fn transient_fork_bus_keeps_child_registry_for_parent() {
     check_transient_bus(false);
+}
+
+#[test]
+fn flow_stops_before_later_filters_and_handlers() {
+    assert_eq!(Flow::default(), Flow::Continue);
+    let bus = EventBus::new(&Context::new()).unwrap();
+    bus.on(record).unwrap();
+    bus.on(|e: &Trace| {
+        if e.0.lock().len() == 1 {
+            Flow::Stop
+        } else {
+            Flow::Continue
+        }
+    })
+    .unwrap();
+    bus.on(action(|e: &Trace| e.push("handler")).filter(|e: &Trace| {
+        e.push("filter");
+        true
+    }))
+    .unwrap();
+    let trace = Trace::default();
+    bus.emit(&trace).unwrap();
+    assert_eq!(*trace.0.lock(), ["plain"]);
+    bus.emit(&trace).unwrap();
+    assert_eq!(*trace.0.lock(), ["plain", "plain", "filter", "handler"]);
+}
+
+#[test]
+fn flow_respects_priority_ties_and_rejected_filters() {
+    let bus = EventBus::new(&Context::new()).unwrap();
+    bus.on(record).unwrap();
+    bus.on(action(|_: &Trace| Flow::Stop)
+        .filter(|e: &Trace| {
+            e.push("rejected");
+            false
+        })
+        .priority(20))
+        .unwrap();
+    bus.on(action(|e: &Trace| e.push("first")).priority(10))
+        .unwrap();
+    bus.on(action(|e: &Trace| {
+        e.push("stop");
+        Flow::Stop
+    })
+    .priority(10))
+        .unwrap();
+    bus.on(action(|e: &Trace| e.push("last")).priority(10))
+        .unwrap();
+    let trace = Trace::default();
+    bus.emit(&trace).unwrap();
+    assert_eq!(*trace.0.lock(), ["rejected", "first", "stop"]);
+}
+
+#[test]
+fn flow_stop_preserves_skipped_once_listener() {
+    let bus = EventBus::new(&Context::new()).unwrap();
+    let stop = bus.on(action(|_: &Trace| Flow::Stop).once()).unwrap();
+    let skipped = bus.on(action(record).once()).unwrap();
+    let trace = Trace::default();
+    bus.emit(&trace).unwrap();
+    assert!(stop.is_disposed());
+    assert!(!skipped.is_disposed());
+    assert!(trace.0.lock().is_empty());
+    bus.emit(&trace).unwrap();
+    assert!(skipped.is_disposed());
+    assert_eq!(*trace.0.lock(), ["plain"]);
+}
+
+#[test]
+fn flow_nested_stop_leaves_outer_and_next_emissions_running() {
+    let bus = EventBus::new(&Context::new()).unwrap();
+    let nested = bus.clone();
+    let subscription = bus
+        .on(action(move |e: &Trace| {
+            nested.emit(e).unwrap();
+            e.push("outer");
+        })
+        .once())
+        .unwrap();
+    bus.on(action(|e: &Trace| {
+        e.push("nested");
+        Flow::Stop
+    })
+    .once())
+        .unwrap();
+    bus.on(record).unwrap();
+    let trace = Trace::default();
+    bus.emit(&trace).unwrap();
+    subscription.dispose().unwrap();
+    assert_eq!(*trace.0.lock(), ["nested", "outer", "plain"]);
+    bus.emit(&trace).unwrap();
+    assert_eq!(*trace.0.lock(), ["nested", "outer", "plain", "plain"]);
+}
+
+#[test]
+fn flow_custom_dispatch_can_stop() {
+    struct Custom;
+    impl Action<Trace> for Custom {
+        fn handle(&self, e: &Trace) {
+            e.push("handle");
+        }
+        fn dispatch(&self, e: &Trace) -> Flow {
+            e.push("dispatch");
+            Flow::Stop
+        }
+    }
+    let bus = EventBus::new(&Context::new()).unwrap();
+    bus.on(Custom).unwrap();
+    bus.on(record).unwrap();
+    let trace = Trace::default();
+    bus.emit(&trace).unwrap();
+    assert_eq!(*trace.0.lock(), ["dispatch"]);
 }

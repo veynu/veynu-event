@@ -239,3 +239,73 @@ func TestOncePanic(t *testing.T) {
 		t.Fatal(trace)
 	}
 }
+
+func TestFlowDirect(t *testing.T) {
+	b := must(New(veynu.New()))
+	var trace string
+	must(b.On[Flow](func(Flow) { trace += "a" }))
+	must(b.On[Flow](func(f Flow) Flow { trace += "b"; return f }))
+	must(b.On[Flow](Action(func(Flow) { trace += "c" }).Filter(func(Flow) bool { trace += "f"; return true })))
+	must(b.On[Flow](func(Flow) { trace += "d" }))
+	var zero Flow
+	for _, f := range []Flow{Stop, Continue, zero} {
+		check(t, b.Emit(f), nil)
+	}
+	if trace != "ababfcdabfcd" {
+		t.Fatal(trace)
+	}
+}
+
+func TestFlowFiltered(t *testing.T) {
+	b := must(New(veynu.New()))
+	var trace string
+	must(b.On[int](ActionFlow(func(n int) Flow {
+		trace += "h"
+		if n == 1 {
+			return Stop
+		}
+		return Continue
+	}).Filter(func(n int) bool { return n > 0 })))
+	must(b.On[int](func(int) { trace += "p" }))
+	for n, want := range []string{"p", "ph", "phhp"} {
+		check(t, b.Emit(n), nil)
+		if trace != want {
+			t.Fatalf("event %d got %q, want %q", n, trace, want)
+		}
+	}
+}
+
+func TestFlowOnce(t *testing.T) {
+	b := must(New(veynu.New()))
+	var trace string
+	match := func(n int) bool { return n > 0 }
+	must(b.On[int](func(int) { trace += "n" }))
+	low := must(b.On[int](Action(func(int) { trace += "l" }).Filter(match).Once()))
+	high := must(b.On[int](ActionFlow(func(int) Flow {
+		trace += "h"
+		return Stop
+	}).Filter(match).Priority(1).Once()))
+	check(t, b.Emit(0), nil)
+	if trace != "n" || high.IsDisposed() || low.IsDisposed() {
+		t.Fatal("rejected filter", trace)
+	}
+	check(t, b.Emit(1), nil)
+	if trace != "nh" || !high.IsDisposed() || low.IsDisposed() {
+		t.Fatal("stopping emission", trace)
+	}
+	check(t, b.Emit(2), nil)
+	if trace != "nhnl" || !low.IsDisposed() {
+		t.Fatal("next emission", trace)
+	}
+}
+
+func TestFlowNilHandler(t *testing.T) {
+	b := must(New(veynu.New()))
+	var f func(int) Flow
+	if _, err := b.On[int](f); err == nil {
+		t.Fatal("accepted nil Flow handler")
+	}
+	if _, err := b.On[int](ActionFlow(f)); err == nil {
+		t.Fatal("accepted nil ActionFlow handler")
+	}
+}

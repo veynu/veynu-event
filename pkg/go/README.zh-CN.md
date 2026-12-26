@@ -85,7 +85,11 @@ Reading: -3
 
 用 `bus.On[E]` 注册监听器时需显式指定事件类型。该类型必须与 `bus.Emit[E]` 推断或显式指定的类型完全一致，包括泛型的类型实参。例如，`bus.Emit[any](42)` 只会触发监听 `any` 的回调。没有匹配的监听器时，`Emit` 返回 `nil`。
 
-可以直接传入 `func(E)`，也可以在 `event.Action` 的返回值上链式调用 `Filter`、`Priority` 和 `Once`。每次调用都会返回副本。过滤器按添加顺序执行，遇到第一个返回 `false` 的过滤器就跳过后续过滤器和处理函数。优先级默认为零，数值越大越先执行，优先级相同时按注册顺序执行。使用 `event.Action(handler).Filter(isAdmin).Once()` 时，每次注册只响应第一个通过所有过滤条件的事件。未通过过滤的事件不会消耗这次机会。系统会在调用处理函数前自动取消订阅，因此即使并发或嵌套触发事件，处理函数也最多执行一次。处理函数发生 panic 后，订阅仍保持取消状态。
+`bus.On[E]` 接受 `func(E)` 或 `func(E) event.Flow`。普通处理函数正常返回或 `func(E) event.Flow` 返回 `event.Continue` 时继续分发。上例中的 `event` 包来自 `github.com/veynu/veynu-event/pkg/go`，可直接注册 `_, err = bus.On[Reading](func(Reading) event.Flow { return event.Stop })`。
+
+返回 `event.Stop` 会跳过本次 `Emit` 中所有剩余的过滤器和处理函数，`Emit` 仍返回 `nil`。嵌套调用和后续调用不受影响。尚未执行的 `Once` 监听器仍保留订阅，返回 `event.Stop` 的一次性监听器已取消订阅。
+
+链式调用时，`func(E)` 用 `event.Action(handler)`，`func(E) event.Flow` 用 `event.ActionFlow(handler)`。每次调用都会返回副本。过滤器按添加顺序执行，遇到第一个返回 `false` 的过滤器就跳过后续过滤器和处理函数。优先级默认为零，数值越大越先执行，优先级相同时按注册顺序执行。使用 `event.ActionFlow(handler).Filter(isAdmin).Priority(100).Once()` 时，每次注册只响应第一个通过所有过滤条件的事件。未通过过滤的事件不会消耗这次机会。系统会在调用处理函数前自动取消订阅，因此即使并发或嵌套触发事件，处理函数也最多执行一次。处理函数发生 panic 后，订阅仍保持取消状态。
 
 每次 `Emit` 都按调用时的快照逐个执行监听器。增删监听器只影响后续调用，包括嵌套调用。过滤器或处理函数触发的 panic 会向上传播，中止本次分发。并发调用 `Emit` 时，同一回调可能同时执行多次，请自行同步对共享状态的访问。
 

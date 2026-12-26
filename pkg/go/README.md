@@ -85,7 +85,11 @@ Reading: -3
 
 Specify the event type in `bus.On[E]`. It must exactly match the type inferred or specified in `bus.Emit[E]`, including any generic type arguments. For example, `bus.Emit[any](42)` reaches only listeners for `any`. With no matching listeners, `Emit` returns `nil`.
 
-Pass a `func(E)` directly or chain `Filter`, `Priority`, and `Once` on `event.Action`. Each method returns a copy. Filters run in order until one returns `false`, skipping the remaining filters and the handler. Higher priorities run first. The default is zero, and ties follow registration order. With `event.Action(handler).Filter(isAdmin).Once()`, only the first matching event per registration triggers the handler. Events that fail a filter leave the subscription active. The listener automatically unsubscribes before the handler runs, so concurrent or nested emissions can invoke it at most once. A panic in the handler leaves it unsubscribed.
+Pass a `func(E)` or `func(E) event.Flow` to `bus.On[E]`. A plain `func(E)` always continues dispatch on normal return. A `func(E) event.Flow` can return `event.Continue` to do the same. With `event` imported from `github.com/veynu/veynu-event/pkg/go`, you can register `_, err = bus.On[Reading](func(Reading) event.Flow { return event.Stop })` directly.
+
+Returning `event.Stop` skips all remaining filters and handlers in this `Emit` call, which returns `nil`. Nested and future calls are unaffected. A skipped `Once` listener stays subscribed. A `Once` listener that returns `event.Stop` has already unsubscribed.
+
+Start a chain with `event.Action(handler)` for `func(E)` or `event.ActionFlow(handler)` for `func(E) event.Flow`. Each method returns a copy. Filters run in order until one returns `false`, skipping the remaining filters and the handler. Higher priorities run first. The default is zero, and ties follow registration order. With `event.ActionFlow(handler).Filter(isAdmin).Priority(100).Once()`, only the first matching event per registration triggers the handler. Events that fail a filter leave the subscription active. The listener automatically unsubscribes before the handler runs, so concurrent or nested emissions can invoke it at most once. A panic in the handler leaves it unsubscribed.
 
 Each `Emit` calls listeners one at a time from a snapshot. Changes affect subsequent calls, including nested calls. A panic in a filter or handler propagates and stops dispatch. Concurrent calls to `Emit` can run the same callback simultaneously, so synchronize access to shared state.
 

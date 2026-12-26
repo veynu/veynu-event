@@ -9,7 +9,7 @@ import (
 // Responder describes a handler for events of type E. Its methods return
 // modified copies. The zero value has no handler and [Bus.On] rejects it.
 type Responder[E any] struct {
-	handle   func(E)
+	handle   func(E) Flow
 	filter   func(E) bool
 	priority int
 	once     bool
@@ -17,7 +17,15 @@ type Responder[E any] struct {
 
 // Action returns a [Responder] with no filters and priority zero.
 // [Bus.On] rejects the result if handler is nil.
-func Action[E any](handler func(E)) Responder[E] { return Responder[E]{handle: handler} }
+func Action[E any](handler func(E)) Responder[E] {
+	if handler == nil {
+		return Responder[E]{}
+	}
+	return ActionFlow(func(e E) Flow { handler(e); return Continue })
+}
+
+// ActionFlow is like [Action] for handlers that return a [Flow].
+func ActionFlow[E any](handler func(E) Flow) Responder[E] { return Responder[E]{handle: handler} }
 
 // Filter returns a copy of r with predicate appended to its filters.
 // Filters run in the order added. The first false result skips the remaining
@@ -50,26 +58,25 @@ func (r Responder[E]) Once() Responder[E] {
 	return r
 }
 
-func (r Responder[E]) callback(d veynu.Disposable) func(E) {
+func (r Responder[E]) callback(d veynu.Disposable) func(E) Flow {
 	if r.once {
 		var claimed atomic.Bool
-		return func(e E) {
-			if claimed.Load() || (r.filter != nil && !r.filter(e)) {
-				return
+		return func(e E) Flow {
+			if claimed.Load() || (r.filter != nil && !r.filter(e)) || !claimed.CompareAndSwap(false, true) {
+				return Continue
 			}
-			if claimed.CompareAndSwap(false, true) {
-				_ = d.Dispose()
-				r.handle(e)
-			}
+			_ = d.Dispose()
+			return r.handle(e)
 		}
 	}
 	if r.filter == nil {
 		return r.handle
 	}
 	filter, handle := r.filter, r.handle
-	return func(e E) {
-		if filter(e) {
-			handle(e)
+	return func(e E) Flow {
+		if !filter(e) {
+			return Continue
 		}
+		return handle(e)
 	}
 }

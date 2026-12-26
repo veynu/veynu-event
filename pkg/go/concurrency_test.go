@@ -143,3 +143,70 @@ func TestOnceConcurrent(t *testing.T) {
 		t.Fatalf("entered=%d handled=%d normal=%d disposed=%v", entered.Load(), handled.Load(), normal.Load(), d.IsDisposed())
 	}
 }
+
+func TestFlowNested(t *testing.T) {
+	b := must(New(veynu.New()))
+	var trace string
+	must(b.On[int](func(n int) Flow {
+		trace += "a"
+		if n == 1 {
+			return Stop
+		}
+		if n == 0 {
+			if err := b.Emit(1); err != nil {
+				panic(err)
+			}
+		}
+		return Continue
+	}))
+	must(b.On[int](func(int) { trace += "b" }))
+	concurrent(t, 1, func(int) error { return b.Emit(0) })
+	check(t, b.Emit(2), nil)
+	if trace != "aabab" {
+		t.Fatal(trace)
+	}
+}
+
+func TestFlowConcurrent(t *testing.T) {
+	b := must(New(veynu.New()))
+	const count = 8
+	var entered atomic.Int32
+	var calls [count]atomic.Int32
+	ready := make(chan struct{})
+	stopped := make(chan struct{})
+	abort := make(chan struct{})
+	defer close(abort)
+	must(b.On[int](func(i int) Flow {
+		if entered.Add(1) == count {
+			close(ready)
+		}
+		if i == 0 {
+			select {
+			case <-ready:
+			case <-abort:
+			}
+			return Stop
+		}
+		select {
+		case <-stopped:
+		case <-abort:
+		}
+		return Continue
+	}))
+	must(b.On[int](func(i int) { calls[i].Add(1) }))
+	concurrent(t, count, func(i int) error {
+		if i == 0 {
+			defer close(stopped)
+		}
+		return b.Emit(i)
+	})
+	for i := range calls {
+		want := int32(1)
+		if i == 0 {
+			want = 0
+		}
+		if got := calls[i].Load(); got != want {
+			t.Fatalf("event %d got %d calls, want %d", i, got, want)
+		}
+	}
+}

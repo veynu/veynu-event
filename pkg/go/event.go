@@ -10,7 +10,17 @@ import (
 	"github.com/veynu/veynu/pkg/go"
 )
 
-type handler[E any] interface{ func(E) | Responder[E] }
+// Flow controls whether dispatch continues after a handler returns.
+type Flow uint8
+
+const (
+	Continue Flow = iota
+	Stop
+)
+
+type handler[E any] interface {
+	func(E) | func(E) Flow | Responder[E]
+}
 
 // Bus pairs a context with a shared registry of listeners. Copies share
 // both. The zero Bus has an inactive context.
@@ -50,7 +60,7 @@ func New(ctx veynu.Context) (Bus, error) {
 }
 
 // On registers h for events of type E. Specify E explicitly, as in
-// b.On[int](h). The handler must be a func(E) or a Responder[E].
+// b.On[int](h). The handler must be func(E), func(E) Flow, or Responder[E].
 // Each call creates a separate subscription. Disposing the returned
 // veynu.Disposable or the context removes that subscription.
 //
@@ -64,6 +74,8 @@ func (b Bus) On[E any, H handler[E]](h H) (veynu.Disposable, error) {
 	switch a := any(h).(type) {
 	case func(E):
 		r = Action(a)
+	case func(E) Flow:
+		r = ActionFlow(a)
 	case Responder[E]:
 		r = a
 	}
@@ -86,6 +98,7 @@ func (b Bus) On[E any, H handler[E]](h H) (veynu.Disposable, error) {
 // removing listeners leaves that snapshot unchanged. Once a [Responder.Once]
 // listener is claimed, subsequent visits in any snapshot skip its filters
 // and handler. A nested call to Emit takes a fresh snapshot.
+// Returning [Stop] skips all remaining filters and handlers for this call only.
 // A panic in a filter or handler propagates and
 // stops the remaining calls.
 //
@@ -97,7 +110,9 @@ func (b Bus) Emit[E any](event E) error {
 		return veynu.ErrContextInactive
 	}
 	for _, listener := range b.shared.get[E]() {
-		listener(event)
+		if listener(event) == Stop {
+			break
+		}
 	}
 	return nil
 }

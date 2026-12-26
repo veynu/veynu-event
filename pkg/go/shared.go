@@ -81,10 +81,10 @@ func (s *shared) anchor(ctx veynu.Context) error {
 
 type entry[E any] struct {
 	priority int
-	listener weak.Pointer[func(E)]
+	listener weak.Pointer[func(E) Flow]
 }
 
-func (s *shared) insert[E any](listener *func(E), priority int) {
+func (s *shared) insert[E any](listener *func(E) Flow, priority int) {
 	key := reflect.TypeFor[E]()
 	target := weak.Make(listener)
 	s.mu.Lock()
@@ -95,7 +95,7 @@ func (s *shared) insert[E any](listener *func(E), priority int) {
 	s.listeners[key] = slices.Insert(entries, i, entry[E]{priority, target})
 }
 
-func (s *shared) remove[E any](listener *func(E)) {
+func (s *shared) remove[E any](listener *func(E) Flow) {
 	key := reflect.TypeFor[E]()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -108,16 +108,16 @@ func (s *shared) remove[E any](listener *func(E)) {
 	}
 }
 
-func (s *shared) get[E any]() []func(E) {
+func (s *shared) get[E any]() []func(E) Flow {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := reflect.TypeFor[E]()
 	entries, _ := s.listeners[key].([]entry[E])
-	var listeners []func(E)
+	var listeners []func(E) Flow
 	for i, e := range entries {
 		if listener := e.listener.Value(); listener != nil {
 			if listeners == nil {
-				listeners = make([]func(E), 0, len(entries)-i)
+				listeners = make([]func(E) Flow, 0, len(entries)-i)
 			}
 			if len(listeners) != i {
 				entries[len(listeners)] = e

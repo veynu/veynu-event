@@ -10,10 +10,10 @@ use std::{
 use parking_lot::Mutex;
 use veynu::{Context, Disposable, Error, Result, Service, SmolStr, WeakContext};
 
-use crate::{Action, Event};
+use crate::{Action, Event, Flow};
 
 type DynEvent = dyn Any + Send + Sync;
-type Listener = dyn Fn(&DynEvent) + Send + Sync;
+type Listener = dyn Fn(&DynEvent) -> Flow + Send + Sync;
 
 struct Entry {
     priority: i32,
@@ -105,7 +105,9 @@ impl Shared {
                     && !claimed.swap(true, Ordering::Relaxed)
                 {
                     let _ = disposable.dispose();
-                    action.handle(event);
+                    action.dispatch(event)
+                } else {
+                    Flow::Continue
                 }
             })
         } else {
@@ -113,7 +115,9 @@ impl Shared {
                 if let Some(event) = event.downcast_ref::<E>()
                     && action.matches(event)
                 {
-                    action.handle(event);
+                    action.dispatch(event)
+                } else {
+                    Flow::Continue
                 }
             })
         };
