@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.0]
+
+### New Features
+
+- [`84b56a0`](https://github.com/veynu/veynu-event/commit/84b56a026a3334134e9b1a091f752da35d749ed6) Return `event.Stop` from a handler to skip the remaining filters and handlers in the current emission. Use `event.ActionFlow` to configure filters, priority, or one-shot handling for these handlers.
+
 ## [0.2.0]
 
 ### New Features

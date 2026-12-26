@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0]
+
+### Breaking Changes
+
+- [`84b56a0`](https://github.com/veynu/veynu-event/commit/84b56a026a3334134e9b1a091f752da35d749ed6) Return `Flow::Stop` from a handler to skip the remaining filters and handlers in the current `emit` call.
+    
+    Replace `action::<E, _>` with `action::<E, _, _>` to infer the handler's return type. In Rust 2024, closures that only panic may need an explicit `-> ()` return type.
+
 ## [0.4.0]
 
 ### Breaking Changes
