@@ -70,14 +70,13 @@ fn once_overlapping_predicates_claim_only_one_handler() {
     let timeout = Duration::from_secs(5);
     let calls = Arc::new(Count::default());
     let once = calls.clone();
-    let subscription = bus
-        .on(action(move |_: &Count| increment(&once))
-            .filter(move |_: &Count| {
-                entered.send(()).unwrap();
-                wait.lock().recv_timeout(timeout).unwrap();
-                true
-            })
-            .once())
+    bus.on(action(move |_: &Count| increment(&once))
+        .filter(move |_: &Count| {
+            entered.send(()).unwrap();
+            wait.lock().recv_timeout(timeout).unwrap();
+            true
+        })
+        .once())
         .unwrap();
     bus.on(increment).unwrap();
     let count = Count::default();
@@ -92,7 +91,8 @@ fn once_overlapping_predicates_claim_only_one_handler() {
             release.send(()).unwrap();
         }
     });
-    assert!(subscription.is_disposed());
+    assert_eq!(calls.0.load(Relaxed), 1);
+    assert_eq!(count.0.load(Relaxed), WORKERS);
     bus.emit(&count).unwrap();
     assert_eq!(calls.0.load(Relaxed), 1);
     assert_eq!(count.0.load(Relaxed), WORKERS + 1);
