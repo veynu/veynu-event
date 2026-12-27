@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.0]
+
+### Breaking Changes
+
+- [`962913f`](https://github.com/veynu/veynu-event/commit/962913f11447a3229024659d7b2cfda255d842d1) Upgrade to `veynu` 0.6 and call `dispose()` directly to cancel a subscription. `Disposable::is_disposed()` is no longer available.
+
 ## [0.5.0]
 
 ### Breaking Changes
