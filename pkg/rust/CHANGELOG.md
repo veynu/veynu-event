@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.0]
+
+### Breaking Changes
+
+- [`5559480`](https://github.com/veynu/veynu-event/commit/55594804232fad7db10c1c14565e55acad58f0ee) Route events by concrete Rust type. Remove manual `impl Event` blocks and calls to `Event::name()`. Every `Send + Sync + 'static` type now implements `Event` automatically. Type aliases share a route. Use a newtype to give a payload its own route.
+
 ## [0.7.0]
 
 ### Breaking Changes
