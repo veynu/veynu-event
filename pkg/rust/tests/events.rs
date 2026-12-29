@@ -5,16 +5,10 @@ use std::{
 
 use parking_lot::Mutex;
 use veynu::Context;
-use veynu_event::{Action, Event, EventEmitter, Flow, SmolStr, action};
+use veynu_event::{Action, EventEmitter, Flow, action};
 
 #[derive(Default)]
 struct Trace(Mutex<Vec<&'static str>>);
-
-impl Event for Trace {
-    fn name() -> SmolStr {
-        "trace".into()
-    }
-}
 
 impl Trace {
     fn push(&self, label: &'static str) {
@@ -66,14 +60,8 @@ fn dropping_a_disposable_keeps_the_listener_without_pinning_the_emitter() {
 }
 
 #[test]
-fn same_name_routes_by_concrete_type() {
+fn routes_by_concrete_type() {
     struct Other(Trace);
-
-    impl Event for Other {
-        fn name() -> SmolStr {
-            Trace::name()
-        }
-    }
 
     let ctx = Context::new();
     let emitter = Arc::new(EventEmitter::default());

@@ -10,16 +10,10 @@ use std::{
 
 use parking_lot::Mutex;
 use veynu::Context;
-use veynu_event::{Event, EventEmitter, Flow, SmolStr, action};
+use veynu_event::{EventEmitter, Flow, action};
 
 #[derive(Default)]
 struct Count(AtomicUsize);
-
-impl Event for Count {
-    fn name() -> SmolStr {
-        "count".into()
-    }
-}
 
 fn increment(count: &Count) {
     count.0.fetch_add(1, Relaxed);

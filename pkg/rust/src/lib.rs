@@ -6,12 +6,9 @@
 //! ```
 //! use std::sync::Arc;
 //! use veynu::Context;
-//! use veynu_event::{Event, EventEmitter, SmolStr, action};
+//! use veynu_event::{EventEmitter, action};
 //!
 //! struct Reading(i32);
-//! impl Event for Reading {
-//!     fn name() -> SmolStr { "reading".into() }
-//! }
 //!
 //! let emitter = Arc::new(EventEmitter::default());
 //! let ctx = Context::new();
@@ -36,8 +33,7 @@ pub use action::{Action, ActionBuilder, Flow, action};
 mod emitter;
 pub use emitter::EventEmitter;
 
-/// A concrete event type. Types with the same name still receive separate dispatches.
-pub trait Event: Any + Send + Sync {
-    /// Returns the stable name used for registration and emission.
-    fn name() -> SmolStr;
-}
+/// Implemented automatically for every `Send + Sync + 'static` type. Dispatch uses the concrete type.
+pub trait Event: Any + Send + Sync {}
+
+impl<T: Any + Send + Sync> Event for T {}

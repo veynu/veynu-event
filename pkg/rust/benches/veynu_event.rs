@@ -7,15 +7,9 @@ use std::{
 
 use criterion::{BatchSize, Criterion, Throughput, criterion_group, criterion_main};
 use veynu::Context;
-use veynu_event::{Event, EventEmitter, SmolStr, action};
+use veynu_event::{EventEmitter, action};
 
 struct Ping;
-
-impl Event for Ping {
-    fn name() -> SmolStr {
-        SmolStr::new_inline("ping")
-    }
-}
 
 fn handle(event: &Ping) {
     black_box(event);

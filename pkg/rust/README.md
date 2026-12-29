@@ -22,16 +22,10 @@ Replace the contents of `src/main.rs` with the following code.
 use std::sync::Arc;
 
 use veynu::Context;
-use veynu_event::{Event, EventEmitter, SmolStr, action};
+use veynu_event::{EventEmitter, action};
 
 struct Reading {
     temperature: i32,
-}
-
-impl Event for Reading {
-    fn name() -> SmolStr {
-        "reading".into()
-    }
 }
 
 fn main() -> veynu::Result<()> {
@@ -64,7 +58,7 @@ Reading: -3
 
 ## Events and listeners
 
-Implement `Event` for each payload type. The stable name returned by `Event::name()` selects listeners. A listener runs only when the concrete payload type also matches.
+Every `Send + Sync + 'static` type automatically implements `Event`. The emitter selects listeners by concrete type. A type alias shares the original type’s listeners. Use a newtype for separate dispatch.
 
 Pass a closure that implements `Fn(&E) -> R + Send + Sync + 'static` to `on`, where `R` is `()` or `Flow`. Returning `()` or `Flow::Continue` continues dispatch. With `use veynu_event::Flow;`, you can register `emitter.on(&ctx, |_: &Reading| Flow::Stop)?;` directly.
 

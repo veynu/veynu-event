@@ -22,16 +22,10 @@ cargo add veynu veynu-event
 use std::sync::Arc;
 
 use veynu::Context;
-use veynu_event::{Event, EventEmitter, SmolStr, action};
+use veynu_event::{EventEmitter, action};
 
 struct Reading {
     temperature: i32,
-}
-
-impl Event for Reading {
-    fn name() -> SmolStr {
-        "reading".into()
-    }
 }
 
 fn main() -> veynu::Result<()> {
@@ -64,7 +58,7 @@ Reading: -3
 
 ## 事件与监听器
 
-为每种事件载荷类型实现 `Event`。`EventEmitter` 根据 `Event::name()` 返回的固定名称选择监听器，只有载荷的具体类型也匹配时才会调用监听器。
+所有满足 `Send + Sync + 'static` 的类型都会自动实现 `Event`。`EventEmitter` 按具体类型选择监听器。类型别名与原类型共享监听器。若要单独分发，请用新类型（newtype）包装原类型。
 
 `on` 接受满足 `Fn(&E) -> R + Send + Sync + 'static` 的闭包，`R` 为 `()` 或 `Flow`。返回 `()` 或 `Flow::Continue` 时继续分发。引入 `use veynu_event::Flow;` 后，可以直接注册 `emitter.on(&ctx, |_: &Reading| Flow::Stop)?;`。
 

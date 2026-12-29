@@ -1,5 +1,5 @@
 use std::{
-    any::Any,
+    any::{Any, TypeId},
     collections::{HashMap, hash_map},
     sync::{
         Arc,
@@ -12,7 +12,7 @@ use parking_lot::RwLock;
 
 use veynu::{Context, Disposable, Result};
 
-use crate::{Action, Event, Flow, SmolStr};
+use crate::{Action, Event, Flow};
 
 type Callback = dyn Fn(&dyn Any) -> Flow + Send + Sync;
 
@@ -60,7 +60,7 @@ impl Listener {
 
 #[derive(Default)]
 pub struct EventEmitter {
-    listeners: RwLock<HashMap<SmolStr, EcoVec<Listener>>>,
+    listeners: RwLock<HashMap<TypeId, EcoVec<Listener>>>,
 }
 
 impl EventEmitter {
@@ -71,27 +71,25 @@ impl EventEmitter {
     ) -> Result<Disposable> {
         let mut prepared = None;
         let disposable = ctx.effect_with(|handle| {
-            let name = E::name();
             let listener = Listener::new::<E>(action, handle);
             let weak = Arc::downgrade(&listener.handle);
             let emitter = Arc::downgrade(self);
-            prepared = Some((name.clone(), listener));
+            prepared = Some(listener);
             let cleanup = scopeguard::guard(emitter, move |emitter| {
                 if let (Some(emitter), Some(listener)) = (emitter.upgrade(), weak.upgrade()) {
-                    emitter.remove(name, &listener);
+                    emitter.remove(TypeId::of::<E>(), &listener);
                 }
             });
             move || drop(cleanup)
         })?;
-        if let Some((name, listener)) = prepared {
-            self.insert(ctx, name, listener);
+        if let Some(listener) = prepared {
+            self.insert(ctx, TypeId::of::<E>(), listener);
         }
         Ok(disposable)
     }
 
     pub fn emit<E: Event>(&self, event: &E) {
-        let name = E::name();
-        let snapshot = self.listeners.read().get(&name).cloned();
+        let snapshot = self.listeners.read().get(&TypeId::of::<E>()).cloned();
         let Some(entries) = snapshot else { return };
         for listener in entries.iter() {
             if (listener.handle)(event) == Flow::Stop {
@@ -102,21 +100,21 @@ impl EventEmitter {
 }
 
 impl EventEmitter {
-    fn insert(&self, ctx: &Context, name: SmolStr, listener: Listener) {
+    fn insert(&self, ctx: &Context, type_id: TypeId, listener: Listener) {
         let mut listeners = self.listeners.write();
         if !ctx.is_active() {
             return;
         }
         let entries = listeners
-            .entry(name)
+            .entry(type_id)
             .or_insert_with(|| EcoVec::with_capacity(2));
         let index = entries.partition_point(|current| current.priority >= listener.priority);
         entries.insert(index, listener);
     }
 
-    fn remove(&self, name: SmolStr, listener: &Arc<Callback>) {
+    fn remove(&self, type_id: TypeId, listener: &Arc<Callback>) {
         let mut listeners = self.listeners.write();
-        let hash_map::Entry::Occupied(mut slot) = listeners.entry(name) else {
+        let hash_map::Entry::Occupied(mut slot) = listeners.entry(type_id) else {
             return;
         };
         let entries = slot.get_mut();
