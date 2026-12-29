@@ -1,11 +1,13 @@
-// Package event dispatches events synchronously by declared type within
-// veynu.Context scopes. Each subscription belongs to the lifetime of
-// the context that registered it.
+// Package event dispatches events synchronously by declared type.
+// Each subscription belongs to the lifetime of the context that registered it.
 package event
 
 import (
 	"errors"
+	"reflect"
 	"runtime"
+	"sync"
+	"weak"
 
 	"github.com/veynu/veynu/pkg/go"
 )
@@ -22,54 +24,31 @@ type handler[E any] interface {
 	func(E) | func(E) Flow | Responder[E]
 }
 
-// Bus pairs a context with a shared registry of listeners. Copies share
-// both. The zero Bus has an inactive context.
+// Emitter dispatches events to registered listeners. The zero value is ready
+// for use. An Emitter must not be copied after first use.
 //
-// Bus methods are safe for concurrent use. Concurrent calls to [Bus.Emit]
+// Emitter methods are safe for concurrent use. Concurrent calls to [Emitter.Emit]
 // may run the same filter or handler concurrently. Callers must synchronize
 // access to shared state.
-type Bus struct {
-	ctx    veynu.Context
-	shared *shared
+type Emitter struct {
+	mu        sync.Mutex
+	listeners map[reflect.Type]any
 }
 
-// New returns a [Bus] for ctx, creating a registry if none is visible.
-// Children share the parent’s scope. Isolated contexts start empty.
-// Fork and Extend take a weak snapshot of an existing local registry,
-// excluding linked registries and later creations. Create the parent bus
-// before forking. Buses, active subscriptions, and each context that calls
-// New successfully keep the registry alive, even on reuse.
-// If all owners disappear before the other side obtains a bus, the
-// snapshot can expire.
-//
-// Join affects lookup only during New. Create the target bus first,
-// then link a receiver without a local registry and create its bus.
-// Unlinking leaves existing buses bound to their registries. If the
-// receiver creates a local registry while the target is empty, the target
-// later creates an independent one. Further New calls on the
-// receiver fail until unlinking. To share, link a fresh isolated receiver.
-//
-// New returns veynu.ErrContextInactive if ctx is inactive or
-// veynu.ErrDuplicateService if visible registries conflict.
-func New(ctx veynu.Context) (Bus, error) {
-	s, err := resolve(ctx)
-	if err != nil {
-		return Bus{}, err
-	}
-	return Bus{ctx, s}, nil
-}
+// New returns an empty [Emitter].
+func New() *Emitter { return &Emitter{} }
 
 // On registers h for events of type E. Specify E explicitly, as in
-// b.On[int](h). The handler must be func(E), func(E) Flow, or Responder[E].
+// e.On[int](ctx, h). The handler must be func(E), func(E) Flow, or Responder[E].
 // Each call creates a separate subscription. Disposing the returned
 // veynu.Disposable or the context removes that subscription.
 //
 // On returns an error for a nil handler, including a zero [Responder],
 // and veynu.ErrContextInactive if the context is inactive. If disposal
 // cancels registration during setup, On can return a disposed handle
-// and nil. Keep the owning context or bus alive while listening, since
+// and nil. Keep the owning context alive while listening, since
 // the handle holds only a weak reference.
-func (b Bus) On[E any, H handler[E]](h H) (veynu.Disposable, error) {
+func (e *Emitter) On[E any, H handler[E]](ctx veynu.Context, h H) (veynu.Disposable, error) {
 	var r Responder[E]
 	switch a := any(h).(type) {
 	case func(E):
@@ -82,16 +61,25 @@ func (b Bus) On[E any, H handler[E]](h H) (veynu.Disposable, error) {
 	if r.handle == nil {
 		return veynu.Disposable{}, errors.New("event: nil handler")
 	}
-	s := b.shared
-	return b.ctx.EffectWith(func(d veynu.Disposable) func() {
-		listener := r.callback(d)
-		s.insert(&listener, r.priority)
-		return func() { s.remove(&listener) }
+	defer runtime.KeepAlive(ctx)
+	owner := weak.Make(e)
+	var listener func(E) Flow
+	d, err := ctx.EffectWith(func(d veynu.Disposable) func() {
+		listener = r.callback(d)
+		return func() {
+			if emitter := owner.Value(); emitter != nil {
+				emitter.remove(&listener)
+			}
+		}
 	})
+	if err == nil {
+		e.insert(ctx, &listener, r.priority)
+	}
+	return d, err
 }
 
 // Emit calls listeners registered for exactly E, in [Responder.Priority]
-// order. For example, b.Emit[any](42) reaches only listeners for any.
+// order. For example, e.Emit[any](42) reaches only listeners for any.
 // A nil value of E is delivered like any other value.
 //
 // Emit takes a snapshot and calls its listeners one at a time. Adding or
@@ -101,18 +89,11 @@ func (b Bus) On[E any, H handler[E]](h H) (veynu.Disposable, error) {
 // Returning [Stop] skips all remaining filters and handlers for this call only.
 // A panic in a filter or handler propagates and
 // stops the remaining calls.
-//
-// Emit returns veynu.ErrContextInactive if the context is inactive at
-// entry. Otherwise it returns nil, even if there are no listeners.
-func (b Bus) Emit[E any](event E) error {
-	defer runtime.KeepAlive(b)
-	if !b.ctx.IsActive() {
-		return veynu.ErrContextInactive
-	}
-	for _, listener := range b.shared.get[E]() {
-		if listener(event) == Stop {
+func (e *Emitter) Emit[E any](value E) {
+	var buffer [128]func(E) Flow
+	for _, listener := range e.snapshot(buffer[:0]) {
+		if listener(value) == Stop {
 			break
 		}
 	}
-	return nil
 }

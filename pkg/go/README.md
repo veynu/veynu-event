@@ -6,10 +6,10 @@ Dispatch events synchronously by Go type and remove a component’s listeners wh
 
 ## Installation
 
-Requires Go 1.27.0 or later. Once v0.1.0 is published, run this command in your Go module.
+Requires Go 1.27.0 or later. Run this command in your Go module.
 
 ```sh
-go get github.com/veynu/veynu-event/pkg/go@v0.1.0
+go get github.com/veynu/veynu-event/pkg/go
 ```
 
 ## Quick start
@@ -42,28 +42,25 @@ func main() {
 	parent := veynu.New()
 	defer func() { check(parent.Dispose()) }()
 
-	bus, err := event.New(parent)
-	check(err)
-	_, err = bus.On[Reading](func(r Reading) {
+	emitter := event.New()
+	_, err := emitter.On[Reading](parent, func(r Reading) {
 		fmt.Println("Reading:", r.Temperature)
 	})
 	check(err)
 
 	plugin, err := parent.Child()
 	check(err)
-	alerts, err := event.New(plugin)
-	check(err)
 	warning := event.Action(func(r Reading) {
 		fmt.Println("Frost warning:", r.Temperature)
 	}).Filter(func(r Reading) bool {
 		return r.Temperature <= 0
 	}).Priority(100)
-	_, err = alerts.On[Reading](warning)
+	_, err = emitter.On[Reading](plugin, warning)
 	check(err)
 
-	check(bus.Emit(Reading{Temperature: -2}))
+	emitter.Emit(Reading{Temperature: -2})
 	check(plugin.Dispose())
-	check(bus.Emit(Reading{Temperature: -3}))
+	emitter.Emit(Reading{Temperature: -3})
 }
 ```
 
@@ -83,27 +80,23 @@ Reading: -3
 
 ## Listeners and dispatch
 
-Specify the event type in `bus.On[E]`. It must exactly match the type inferred or specified in `bus.Emit[E]`, including any generic type arguments. For example, `bus.Emit[any](42)` reaches only listeners for `any`. With no matching listeners, `Emit` returns `nil`.
+The type in `emitter.On[E]` must exactly match the static type inferred or specified in `emitter.Emit[E]`, including generic type arguments. A type alias matches its original type. Both `emitter.Emit[any](42)` and `emitter.Emit[any](nil)` reach only listeners for `any`. `Emit` returns no value.
 
-Pass a `func(E)` or `func(E) event.Flow` to `bus.On[E]`. A plain `func(E)` always continues dispatch on normal return. A `func(E) event.Flow` can return `event.Continue` to do the same. With `event` imported from `github.com/veynu/veynu-event/pkg/go`, you can register `_, err = bus.On[Reading](func(Reading) event.Flow { return event.Stop })` directly.
+Pass the owning context and a `func(E)` or `func(E) event.Flow` to `emitter.On[E]`. A plain `func(E)` always continues dispatch on normal return. A `func(E) event.Flow` can return `event.Continue` to do the same. With `event` imported from `github.com/veynu/veynu-event/pkg/go`, you can register `_, err = emitter.On[Reading](parent, func(Reading) event.Flow { return event.Stop })` directly.
 
-Returning `event.Stop` skips all remaining filters and handlers in this `Emit` call, which returns `nil`. Nested and future calls are unaffected. A skipped `Once` listener stays subscribed. A `Once` listener that returns `event.Stop` has already unsubscribed.
+Returning `event.Stop` skips all remaining filters and handlers in this `Emit` call. Nested and future calls are unaffected. A skipped `Once` listener stays subscribed. A `Once` listener that returns `event.Stop` has already unsubscribed.
 
 Start a chain with `event.Action(handler)` for `func(E)` or `event.ActionFlow(handler)` for `func(E) event.Flow`. Each method returns a copy. Filters run in order until one returns `false`, skipping the remaining filters and the handler. Higher priorities run first. The default is zero, and ties follow registration order. With `event.ActionFlow(handler).Filter(isAdmin).Priority(100).Once()`, only the first matching event per registration triggers the handler. Events that fail a filter leave the subscription active. The listener automatically unsubscribes before the handler runs, so concurrent or nested emissions can invoke it at most once. A panic in the handler leaves it unsubscribed.
 
 Each `Emit` calls listeners one at a time from a snapshot. Changes affect subsequent calls, including nested calls. A panic in a filter or handler propagates and stops dispatch. Concurrent calls to `Emit` can run the same callback simultaneously, so synchronize access to shared state.
 
-## Scopes and cleanup
+## Sharing and cleanup
 
-`event.New` reuses a visible listener registry or creates one. `Child` shares the parent’s scope. `Isolate` starts empty. `Fork` and `Extend` take a weak snapshot of the source scope’s own registry if it already exists. They exclude registries visible only through links and those created later.
+`event.New()` returns an `*event.Emitter`. The zero value of `event.Emitter` is also ready to use. Share the same pointer across components. Emitters are independent of the service registry, so linking service scopes leaves listeners separate.
 
-For reliable sharing, create the parent bus before forking. Each bus, active subscription, and context that successfully calls `event.New` keeps the registry alive, even on reuse. If all owners disappear before the other side obtains a bus, the snapshot can expire.
+Keep the emitter and each owning `veynu.Context` alive. `emitter.On[E](ctx, handler)` returns `(veynu.Disposable, error)`. Call `Dispose` on the returned handle to cancel one subscription. Explicitly call `plugin.Dispose()` on unload to remove all of that plugin’s listeners.
 
-`Join` affects lookup only when `event.New` runs. Create the target bus first, then link a receiver with no registry of its own and create its bus. Existing buses keep their registry after unlinking. If the receiver creates its own registry while the target is empty, the target later creates an independent one. Further calls to `event.New` on the receiver then fail until you unlink. To share the target registry, link a fresh isolated receiver.
-
-Each `On` creates a separate subscription. Call `Dispose` on the returned handle to remove it early. The handle holds a weak reference, so keep the bus or context alive and explicitly dispose of the context to remove all its subscriptions.
-
-`New`, `On`, and `Emit` return `veynu.ErrContextInactive` for an inactive context. Conflicting registries can cause `New` to return `veynu.ErrDuplicateService`. `On` rejects nil handlers and zero-value responders. `Filter(nil)` panics.
+`On` returns `veynu.ErrContextInactive` for an inactive context. `On` rejects nil handlers and zero-value responders. `Filter(nil)` panics.
 
 ## API documentation and tests
 

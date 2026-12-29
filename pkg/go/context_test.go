@@ -14,23 +14,23 @@ func TestChildFirst(t *testing.T) {
 			root := veynu.New()
 			defer runtime.KeepAlive(root)
 			child := must(root.Child())
+			e := New()
 			var trace string
-			must(must(New(child)).On[int](func(int) { trace += "c" }))
-			parent := must(New(root))
-			must(parent.On[int](func(int) { trace += "p" }))
-			check(t, parent.Emit(0), nil)
+			must(e.On[int](child, func(int) { trace += "c" }))
+			parent := e
+			must(parent.On[int](root, func(int) { trace += "p" }))
+			parent.Emit(0)
 			check(t, child.Dispose(), nil)
 			if name == "dropped" {
-				parent = Bus{}
+				parent = nil
 				runtime.GC()
 			}
-			fresh := must(New(root))
-			must(fresh.On[int](func(int) { trace += "f" }))
-			check(t, fresh.Emit(1), nil)
-			if name == "live" {
-				check(t, parent.Emit(2), nil)
+			must(e.On[int](root, func(int) { trace += "f" }))
+			e.Emit(1)
+			if parent != nil {
+				parent.Emit(2)
 			} else {
-				check(t, must(New(root)).Emit(2), nil)
+				e.Emit(2)
 			}
 			if trace != "cppfpf" {
 				t.Fatal(trace)
@@ -42,76 +42,76 @@ func TestChildFirst(t *testing.T) {
 func TestSiblingLifetimes(t *testing.T) {
 	root := veynu.New()
 	a, b := must(root.Child()), must(root.Child())
-	left, right := must(New(a)), must(New(b))
-	parent := must(New(root))
+	e := New()
 	var trace string
-	must(left.On[int](func(int) { trace += "a" }))
-	must(right.On[int](func(int) { trace += "b" }))
-	must(parent.On[int](func(int) { trace += "p" }))
-	check(t, right.Emit(0), nil)
+	must(e.On[int](a, func(int) { trace += "a" }))
+	must(e.On[int](b, func(int) { trace += "b" }))
+	must(e.On[int](root, func(int) { trace += "p" }))
+	e.Emit(0)
 	check(t, a.Dispose(), nil)
-	check(t, parent.Emit(0), nil)
+	e.Emit(0)
+	inactive := func(ctx veynu.Context) {
+		_, err := e.On[*int](ctx, increment)
+		check(t, err, veynu.ErrContextInactive)
+	}
+	inactive(a)
+	check(t, root.Dispose(), nil)
+	inactive(root)
+	inactive(b)
+	e.Emit(0)
 	if trace != "abpbp" {
 		t.Fatal(trace)
 	}
-	inactive := func(ctx veynu.Context, bus Bus) {
-		_, err := New(ctx)
-		check(t, err, veynu.ErrContextInactive)
-		_, err = bus.On[*int](increment)
-		check(t, err, veynu.ErrContextInactive)
-		check(t, bus.Emit(0), veynu.ErrContextInactive)
-	}
-	inactive(a, left)
-	check(t, root.Dispose(), nil)
-	inactive(root, parent)
-	inactive(b, right)
 }
 
 func TestScopes(t *testing.T) {
 	root := veynu.New()
 	early := must(root.Fork())
-	parent := must(New(root))
-	fork := must(New(must(root.Fork())))
-	isolated := must(New(must(root.Isolate())))
-	before := must(New(early))
+	shared, separate := New(), New()
 	other := veynu.New()
 	link := must(other.Join(root))
-	joined := must(New(other))
+	contexts := []veynu.Context{root, must(root.Fork()), must(root.Isolate()), early, other}
+	defer runtime.KeepAlive(contexts)
 	var trace string
-	for i, b := range []Bus{parent, fork, isolated, before, joined} {
-		must(b.On[int](func(int) { trace += "pfibj"[i : i+1] }))
+	for i, ctx := range contexts {
+		must(shared.On[int](ctx, func(int) { trace += "pfibj"[i : i+1] }))
 	}
-	for _, b := range []Bus{parent, fork, isolated, before, joined} {
-		check(t, b.Emit(0), nil)
-	}
+	must(separate.On[int](root, func(int) { trace += "s" }))
+	shared.Emit(0)
+	separate.Emit(0)
 	check(t, link.Dispose(), nil)
-	check(t, must(New(other)).Emit(0), nil)
-	if trace != "pfjpfjibpfj" {
+	shared.Emit(0)
+	if trace != "pfibjspfibj" {
 		t.Fatal(trace)
 	}
-	runtime.KeepAlive(root)
-	runtime.KeepAlive(other)
 }
 
 func TestTransientParticipation(t *testing.T) {
 	for _, name := range []string{"parent", "fork"} {
 		t.Run(name, func(t *testing.T) {
 			root := veynu.New()
+			defer runtime.KeepAlive(root)
 			child := must(root.Child())
-			must(New(child))
-			if name == "parent" {
-				must(New(root))
-			}
 			fork := must(root.Fork())
+			defer runtime.KeepAlive(fork)
+			owner := root
 			if name == "fork" {
-				must(New(fork))
+				owner = fork
 			}
-			check(t, child.Dispose(), nil)
-			runtime.GC()
-			runtime.GC()
-			parent, other := must(New(root)), must(New(fork))
-			if parent.shared != other.shared {
-				t.Fatal("registry split")
+			e := New()
+			var trace string
+			must(e.On[int](owner, func(n int) {
+				trace += "a"
+				if n == 0 {
+					check(t, child.Dispose(), nil)
+					runtime.GC()
+					e.Emit(1)
+				}
+			}))
+			must(e.On[int](child, func(int) { trace += "c" }))
+			e.Emit(0)
+			if trace != "aac" {
+				t.Fatal(trace)
 			}
 		})
 	}
@@ -120,23 +120,23 @@ func TestTransientParticipation(t *testing.T) {
 func TestDroppedListeners(t *testing.T) {
 	for _, mixed := range []bool{false, true} {
 		root := veynu.New()
-		b := must(New(root))
+		b := New()
 		var trace string
 		var first veynu.Disposable
 		if mixed {
-			first = must(b.On[int](func(int) { trace += "a" }))
+			first = must(b.On[int](root, func(int) { trace += "a" }))
 		}
 		dropped := func() veynu.WeakContext {
 			plugin := veynu.New()
 			check(t, plugin.Extend(root), nil)
-			p := must(New(plugin))
+
 			for range 256 {
-				must(p.On[int](func(int) { trace += "x" }))
+				must(b.On[int](plugin, func(int) { trace += "x" }))
 			}
 			return plugin.Downgrade()
 		}()
 		if mixed {
-			must(b.On[int](func(int) { trace += "b" }))
+			must(b.On[int](root, func(int) { trace += "b" }))
 		}
 		for range 5 {
 			runtime.GC()
@@ -145,77 +145,73 @@ func TestDroppedListeners(t *testing.T) {
 			}
 		}
 		runtime.GC()
-		check(t, b.Emit(0), nil)
-		entries, ok := b.shared.listeners[reflect.TypeFor[int]()].([]entry[int])
+		b.Emit(0)
+		entries, ok := b.listeners[reflect.TypeFor[int]()].([]entry[int])
 		if mixed {
 			if len(entries) != 2 || cap(entries) > 8 {
 				t.Fatalf("retained %d/%d", len(entries), cap(entries))
 			}
 			check(t, first.Dispose(), nil)
-			check(t, b.Emit(0), nil)
+			b.Emit(0)
 			if trace != "abb" {
 				t.Fatal(trace)
 			}
 		} else if ok || trace != "" {
 			t.Errorf("empty bucket retained %d listeners, trace %q", len(entries), trace)
 		}
-		runtime.KeepAlive(b)
+		runtime.KeepAlive(root)
 	}
 }
 
-func TestJoinBeforeRegistries(t *testing.T) {
+func TestJoinBeforeSubscriptions(t *testing.T) {
 	receiver, target := veynu.New(), veynu.New()
+	defer runtime.KeepAlive(receiver)
+	defer runtime.KeepAlive(target)
 	link := must(receiver.Join(target))
-	local, remote := must(New(receiver)), must(New(target))
+	local, remote := New(), New()
 	var trace string
-	must(local.On[int](func(int) { trace += "l" }))
-	must(remote.On[int](func(int) { trace += "r" }))
-	check(t, local.Emit(0), nil)
-	check(t, remote.Emit(0), nil)
-	_, err := New(receiver)
-	check(t, err, veynu.ErrDuplicateService)
+	must(local.On[int](receiver, func(int) { trace += "l" }))
+	must(remote.On[int](target, func(int) { trace += "r" }))
+	local.Emit(0)
+	remote.Emit(0)
+	must(remote.On[int](receiver, func(int) { trace += "s" }))
 	check(t, link.Dispose(), nil)
-	check(t, must(New(receiver)).Emit(0), nil)
-	if trace != "lrl" {
+	check(t, receiver.Extend(target), nil)
+	local.Emit(0)
+	remote.Emit(0)
+	if trace != "lrlrs" {
 		t.Fatal(trace)
 	}
-	runtime.KeepAlive(remote)
 }
 
-func TestRegistryAnchors(t *testing.T) {
+func TestSubscriptionLifetimes(t *testing.T) {
 	root := veynu.New()
 	defer runtime.KeepAlive(root)
-	s := must(New(root)).shared
-	count := func() int {
-		if must(New(root)).shared != s {
-			t.Fatal("registry changed")
-		}
-		return len(s.anchors)
-	}
+	e := New()
 	child := must(root.Child())
+	var calls int
 	for range 32 {
-		must(New(root))
-		must(New(child))
+		must(e.On[*int](root, increment))
+		must(e.On[*int](child, increment))
 	}
-	if n := count(); n != 2 {
-		t.Fatalf("got %d anchors", n)
+	e.Emit(&calls)
+	if calls != 64 {
+		t.Fatal(calls)
 	}
 	check(t, child.Dispose(), nil)
-	defer runtime.KeepAlive(child)
-	if n := count(); n != 1 {
-		t.Fatalf("after dispose got %d anchors", n)
-	}
 	for range 64 {
 		plugin := veynu.New()
 		check(t, plugin.Extend(root), nil)
-		must(New(plugin))
+		must(e.On[*int](plugin, increment))
 	}
 	for range 20 {
 		runtime.GC()
 		runtime.Gosched()
-		if count() == 1 {
+		calls = 0
+		e.Emit(&calls)
+		if calls == 32 {
 			return
 		}
 	}
-	t.Fatalf("after GC got %d anchors", count())
+	t.Fatalf("after GC got %d calls", calls)
 }

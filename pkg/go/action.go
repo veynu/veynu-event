@@ -7,7 +7,7 @@ import (
 )
 
 // Responder describes a handler for events of type E. Its methods return
-// modified copies. The zero value has no handler and [Bus.On] rejects it.
+// modified copies. The zero value has no handler and [Emitter.On] rejects it.
 type Responder[E any] struct {
 	handle   func(E) Flow
 	filter   func(E) bool
@@ -16,7 +16,7 @@ type Responder[E any] struct {
 }
 
 // Action returns a [Responder] with no filters and priority zero.
-// [Bus.On] rejects the result if handler is nil.
+// [Emitter.On] rejects the result if handler is nil.
 func Action[E any](handler func(E)) Responder[E] {
 	if handler == nil {
 		return Responder[E]{}
