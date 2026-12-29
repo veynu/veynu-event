@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0]
+
+### Breaking Changes
+
+- [`ee19656`](https://github.com/veynu/veynu-event/commit/ee196568c75485594f0a057bd9a07f7c0faec5fa) Replace `event.New(ctx)` with `emitter := event.New()` and share the pointer across plugins. Pass the owning context to `emitter.On[E](ctx, handler)`. Remove error checks from `New` and `Emit`. Dispose of each plugin’s context on unload.
+
 ## [0.3.0]
 
 ### New Features
