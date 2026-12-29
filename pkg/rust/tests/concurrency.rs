@@ -8,8 +8,9 @@ use std::{
     time::Duration,
 };
 
-use veynu::{Context, SmolStr};
-use veynu_event::{Event, EventBus, Flow, action};
+use parking_lot::Mutex;
+use veynu::Context;
+use veynu_event::{Event, EventEmitter, Flow, SmolStr, action};
 
 #[derive(Default)]
 struct Count(AtomicUsize);
@@ -49,40 +50,46 @@ fn simultaneous<T: Send>(operation: impl Fn(usize) -> T + Sync) -> Vec<T> {
 }
 
 #[test]
-fn simultaneous_initialization_registration_emission_and_disposal() {
-    let ctx = Context::new();
-    let buses = simultaneous(|_| EventBus::new(&ctx).unwrap());
-    let subscriptions = simultaneous(|i| buses[i].on(increment).unwrap());
+fn simultaneous_registration_emission_and_disposal() {
+    let contexts = [(); WORKERS].map(|_| Context::new());
+    let emitter = Arc::new(EventEmitter::default());
+    let emitters = simultaneous(|_| Arc::clone(&emitter));
+    let subscriptions = simultaneous(|i| emitters[i].on(&contexts[i], increment).unwrap());
     let count = Count::default();
-    simultaneous(|i| buses[i].emit(&count).unwrap());
+    simultaneous(|i| emitters[i].emit(&count));
     assert_eq!(count.0.load(Relaxed), WORKERS * WORKERS);
     simultaneous(|i| subscriptions[i].dispose().unwrap());
-    buses[0].emit(&count).unwrap();
+    emitters[0].emit(&count);
     assert_eq!(count.0.load(Relaxed), WORKERS * WORKERS);
 }
 
 #[test]
 fn once_overlapping_predicates_claim_only_one_handler() {
-    let bus = EventBus::new(&Context::new()).unwrap();
+    let ctx = Context::new();
+    let emitter = Arc::new(EventEmitter::default());
     let (entered, ready) = mpsc::channel();
     let (release, wait) = mpsc::channel();
-    let wait = parking_lot::Mutex::new(wait);
+    let wait = Mutex::new(wait);
     let timeout = Duration::from_secs(5);
     let calls = Arc::new(Count::default());
-    let once = calls.clone();
-    bus.on(action(move |_: &Count| increment(&once))
-        .filter(move |_: &Count| {
-            entered.send(()).unwrap();
-            wait.lock().recv_timeout(timeout).unwrap();
-            true
-        })
-        .once())
+    let once = Arc::clone(&calls);
+    emitter
+        .on(
+            &ctx,
+            action(move |_: &Count| increment(&once))
+                .filter(move |_: &Count| {
+                    entered.send(()).unwrap();
+                    wait.lock().recv_timeout(timeout).unwrap();
+                    true
+                })
+                .once(),
+        )
         .unwrap();
-    bus.on(increment).unwrap();
+    emitter.on(&ctx, increment).unwrap();
     let count = Count::default();
     thread::scope(|scope| {
         for _ in 0..WORKERS {
-            scope.spawn(|| bus.emit(&count).unwrap());
+            scope.spawn(|| emitter.emit(&count));
         }
         for _ in 0..WORKERS {
             ready.recv_timeout(timeout).unwrap();
@@ -93,37 +100,40 @@ fn once_overlapping_predicates_claim_only_one_handler() {
     });
     assert_eq!(calls.0.load(Relaxed), 1);
     assert_eq!(count.0.load(Relaxed), WORKERS);
-    bus.emit(&count).unwrap();
+    emitter.emit(&count);
     assert_eq!(calls.0.load(Relaxed), 1);
     assert_eq!(count.0.load(Relaxed), WORKERS + 1);
 }
 
 #[test]
 fn blocked_callback_allows_concurrent_registration_disposal_and_emit() {
-    let bus = EventBus::new(&Context::new()).unwrap();
+    let ctx = Context::new();
+    let emitter = Arc::new(EventEmitter::default());
     let (started, ready) = mpsc::channel();
     let (release, wait) = mpsc::channel();
-    let wait = parking_lot::Mutex::new(wait);
+    let wait = Mutex::new(wait);
     let timeout = Duration::from_secs(5);
-    let blocker = bus
-        .on(move |_: &Count| {
+    let blocker = emitter
+        .on(&ctx, move |_: &Count| {
             started.send(()).unwrap();
             wait.lock().recv_timeout(timeout).unwrap();
         })
         .unwrap();
-    let old = bus.on(increment).unwrap();
+    let old = emitter.on(&ctx, increment).unwrap();
     let count = Arc::new(Count::default());
-    let emitter = bus.clone();
-    let event = count.clone();
-    let handle = thread::spawn(move || emitter.emit(event.as_ref()).unwrap());
+    let worker = Arc::clone(&emitter);
+    let event = Arc::clone(&count);
+    let handle = thread::spawn(move || worker.emit(event.as_ref()));
     ready.recv_timeout(timeout).unwrap();
     blocker.dispose().unwrap();
     old.dispose().unwrap();
-    bus.on(|e: &Count| {
-        e.0.fetch_add(10, Relaxed);
-    })
-    .unwrap();
-    bus.emit(count.as_ref()).unwrap();
+    // The blocked emission still holds both listeners in its snapshot.
+    emitter
+        .on(&ctx, |e: &Count| {
+            e.0.fetch_add(10, Relaxed);
+        })
+        .unwrap();
+    emitter.emit(count.as_ref());
     assert_eq!(count.0.load(Relaxed), 10);
     release.send(()).unwrap();
     handle.join().unwrap();
@@ -132,31 +142,33 @@ fn blocked_callback_allows_concurrent_registration_disposal_and_emit() {
 
 #[test]
 fn flow_stop_is_local_to_one_overlapping_emission() {
-    let bus = EventBus::new(&Context::new()).unwrap();
+    let ctx = Context::new();
+    let emitter = Arc::new(EventEmitter::default());
     let (entered, ready) = mpsc::channel();
     let (release, wait) = mpsc::channel();
-    let wait = parking_lot::Mutex::new(wait);
+    let wait = Mutex::new(wait);
     let timeout = Duration::from_secs(5);
-    bus.on(move |e: &Count| {
-        if e.0.load(Relaxed) == 0 {
-            return Flow::Stop;
-        }
-        entered.send(()).unwrap();
-        wait.lock().recv_timeout(timeout).unwrap();
-        Flow::Continue
-    })
-    .unwrap();
-    bus.on(increment).unwrap();
+    emitter
+        .on(&ctx, move |e: &Count| {
+            if e.0.load(Relaxed) == 0 {
+                return Flow::Stop;
+            }
+            entered.send(()).unwrap();
+            wait.lock().recv_timeout(timeout).unwrap();
+            Flow::Continue
+        })
+        .unwrap();
+    emitter.on(&ctx, increment).unwrap();
     let stopped = Count::default();
     let continuing = Count(AtomicUsize::new(1));
     thread::scope(|scope| {
         for _ in 0..WORKERS {
-            scope.spawn(|| bus.emit(&continuing).unwrap());
+            scope.spawn(|| emitter.emit(&continuing));
         }
         for _ in 0..WORKERS {
             ready.recv_timeout(timeout).unwrap();
         }
-        bus.emit(&stopped).unwrap();
+        emitter.emit(&stopped);
         for _ in 0..WORKERS {
             release.send(()).unwrap();
         }

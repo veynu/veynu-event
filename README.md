@@ -1,10 +1,10 @@
 # Veynu Event
 
-Veynu Event delivers typed events synchronously in Rust and Go and ties subscriptions to Veynu contexts.
+Veynu Event delivers typed events synchronously in Rust and Go.
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-Give each plugin a child context for its subscriptions. When you unload a plugin, dispose of its context to remove all its listeners. The app and other plugins keep receiving events.
+In Rust, share an `Arc<EventEmitter>` and pass each plugin’s child context to `on`. Call `dispose()` on that context when the plugin unloads. In Go, give each plugin a child context and dispose of it on unload. The app and other plugins keep receiving events.
 
 ## Guides
 
