@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.0]
+
+### Breaking Changes
+
+- [`ed4b59d`](https://github.com/veynu/veynu-event/commit/ed4b59d32384ccca102273e1ed0993562afbc179) Replace `EventBus` with a shared `Arc<EventEmitter>`. Create it with `Arc::new(EventEmitter::default())`, keep the emitter alive, and register listeners with `emitter.on(&ctx, handler)?`. The context owns cleanup. Call `emitter.emit(&event)` without `?`.
+    
+    Move custom `Action::dispatch` logic into `Action::handle` and return `Flow::Continue` or `Flow::Stop`. Closures can still return `()`.
+
 ## [0.6.0]
 
 ### Breaking Changes
